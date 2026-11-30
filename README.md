@@ -1,5 +1,7 @@
 # Rocket.Chat Omnichannel Bridge
 
+Cloud RAG setup and test instructions are in [docs/rag.md](docs/rag.md).
+
 A Node.js bridge that connects **Telegram** and **Facebook Messenger** to
 **Rocket.Chat Omnichannel** through the Livechat API (`/api/v1/livechat/*`). A
 **Zalo Official Account** channel is included too, tested against a mock only.

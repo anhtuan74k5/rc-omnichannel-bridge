@@ -12,7 +12,7 @@ const { log } = require('../lib/logger');
 
 async function fetchProfileName(psid) {
   if (!ENV.facebookPageAccessToken) return null;
-  const url = `https://graph.facebook.com/${API.facebook.graphVersion}/${encodeURIComponent(psid)}?fields=name`;
+  const url = `${API.facebook.graphBaseUrl}/${API.facebook.graphVersion}/${encodeURIComponent(psid)}?fields=name`;
   try {
     const res = await fetchWithTimeout(url, {
       headers: { Authorization: `Bearer ${ENV.facebookPageAccessToken}` },

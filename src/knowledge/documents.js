@@ -15,8 +15,11 @@ const { ENV } = require('../constants/config');
 const { ERRORS } = require('../constants/errors');
 
 const DATA_DIR = path.join(__dirname, '..', '..', 'data', 'documents');
-const CHUNK_SIZE = ENV.documentChunkSize;
-const CHUNK_OVERLAP = ENV.documentChunkOverlap;
+const CHUNK_SIZE = Number.isInteger(ENV.documentChunkSize) && ENV.documentChunkSize > 0
+  ? ENV.documentChunkSize : 1200;
+const CHUNK_OVERLAP = Math.max(0, Math.min(
+  Number.isInteger(ENV.documentChunkOverlap) ? ENV.documentChunkOverlap : 150, CHUNK_SIZE - 1
+));
 const DEFAULT_TOP_K = ENV.documentTopK;
 const SUMMARY_TOP_K = ENV.documentSummaryTopK;
 const TEXT_EXTENSIONS = new Set([
@@ -148,6 +151,7 @@ function tokenize(text) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
     .replace(/[^a-z0-9_]+/g, ' ')
     .split(/\s+/)
     .filter((term) => term.length >= 2 && !STOP_WORDS.has(term));
@@ -281,13 +285,7 @@ async function extractTextFromBuffer(filename, buffer) {
   }
 
   if (extension === '.pdf') {
-    const parser = new PDFParse({ data: buffer });
-    try {
-      const parsed = await parser.getText();
-      return parsed.text || '';
-    } finally {
-      await parser.destroy();
-    }
+    return (await parsePdf(buffer)).text || '';
   }
 
   if (extension === '.docx') {
@@ -296,6 +294,29 @@ async function extractTextFromBuffer(filename, buffer) {
   }
 
   throw new Error(ERRORS.documents.unsupportedDocument(extension));
+}
+
+async function parsePdf(buffer) {
+  const parser = new PDFParse({ data: buffer });
+  try {
+    return await parser.getText({ pageJoiner: '' });
+  } finally {
+    await parser.destroy();
+  }
+}
+
+async function extractChunks(filename, buffer) {
+  const pages = getExtension(filename) === '.pdf'
+    ? (await parsePdf(buffer)).pages
+    : [{ num: null, text: await extractTextFromBuffer(filename, buffer) }];
+  const chunks = [];
+  for (const { num, text } of pages) {
+    for (const content of chunkText(text.replace(/\0/g, ''))) {
+      chunks.push({ page: num, content });
+      if (chunks.length > 600) throw new Error('Document has too many text chunks.');
+    }
+  }
+  return chunks;
 }
 
 async function uploadDocumentBuffer({ platform, platformUserId, filename, buffer }) {
@@ -389,6 +410,9 @@ function retrieveRelevantChunks(platform, platformUserId, question, limit = DEFA
 }
 
 module.exports = {
+  extractChunks,
+  normalizeForIntent,
+  tokenize,
   buildIndex,
   getUserKey,
   listDocuments,

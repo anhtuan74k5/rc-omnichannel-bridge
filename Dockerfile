@@ -15,6 +15,7 @@ RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force
 COPY index.js ./
 COPY src ./src
 COPY scripts/rc-bootstrap.js ./scripts/rc-bootstrap.js
+COPY scripts/rag-migrate.js ./scripts/rag-migrate.js
 
 # mapping.json, the Telegram offset and uploaded documents all live in /app/data (a volume).
 RUN mkdir -p /app/data /app/debug-dumps /var/lib/telegram-bot-api && chown -R node:node /app/data /app/debug-dumps

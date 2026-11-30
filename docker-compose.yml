@@ -114,6 +114,7 @@ services:
       # only knows the agent account rc-setup created.
       ROCKETCHAT_AUTH_TOKEN: ""
       ROCKETCHAT_USER_ID: ""
+      RAG_MIGRATION_DATABASE_URL: ""
     volumes:
       - bridge_data:/app/data
       # Files of the optional local Bot API server (empty without that profile).

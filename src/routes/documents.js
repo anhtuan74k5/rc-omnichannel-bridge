@@ -1,31 +1,105 @@
 const express = require('express');
 const documents = require('../knowledge/documents');
+const ragDb = require('../knowledge/rag/db');
+const rag = require('../knowledge/rag/store');
 const { authorizeAdmin } = require('../auth');
 
 const router = express.Router();
 
-router.post('/documents/upload', (req, res) => {
+function authenticate(req, res, next) {
   const authResult = authorizeAdmin(req);
   if (authResult) return res.status(authResult.status).json({ success: false, error: authResult.message });
+  next();
+}
+
+function scopeOwner({ scope, platform, platformUserId }) {
+  if (scope === 'shared' && platform === undefined && platformUserId === undefined) return 'shared';
+  const owner = (scope === 'private' || scope === undefined) && platform === 'telegram'
+    && rag.telegramOwner(platformUserId);
+  if (!owner) throw new rag.InputError('Set scope=shared or supply a private Telegram user ID.');
+  return owner;
+}
+
+function handleRagError(res, error) {
+  if (error instanceof rag.InputError) {
+    return res.status(400).json({ success: false, error: error.message });
+  }
+  console.error('[rag] Document API request failed.');
+  return res.status(503).json({ success: false, error: 'Document storage is unavailable.' });
+}
+
+router.post('/documents/upload', authenticate, async (req, res) => {
   try {
-    const result = documents.uploadDocument(req.body || {});
+    const input = req.body || {};
+    if (ragDb.enabled) {
+      if (typeof input.content !== 'string' || !input.content.trim()) {
+        throw new rag.InputError('Provide non-empty text, or use the file upload endpoint.');
+      }
+      const filename = input.filename ?? 'document.txt';
+      if (/\.(?:pdf|docx)$/i.test(filename)) throw new rag.InputError('Use the file upload endpoint for PDF and DOCX.');
+      const document = await rag.enqueue({
+        owner: scopeOwner(input), filename, buffer: Buffer.from(input.content), replaces: input.replaces ?? null,
+      });
+      return res.status(202).json({ success: true, document });
+    }
+    const result = documents.uploadDocument(input);
     res.json({ success: true, ...result });
   } catch (err) {
+    if (ragDb.enabled) return handleRagError(res, err);
     console.error('[documents] Upload failed:', err.message);
     res.status(400).json({ success: false, error: err.message });
   }
 });
 
-router.get('/documents', (req, res) => {
-  const authResult = authorizeAdmin(req);
-  if (authResult) return res.status(authResult.status).json({ success: false, error: authResult.message });
+function requireRag(req, res, next) {
+  if (!ragDb.enabled) return res.status(404).json({ success: false, error: 'RAG is disabled.' });
+  next();
+}
+
+router.post('/documents/upload/file', authenticate, requireRag,
+  express.raw({ type: 'application/octet-stream', limit: rag.maxFileBytes }), async (req, res) => {
+    try {
+      const document = await rag.enqueue({
+        owner: scopeOwner(req.query), filename: req.query.filename, buffer: req.body,
+        replaces: req.query.replaces ?? null,
+      });
+      res.status(202).json({ success: true, document });
+    } catch (error) {
+      handleRagError(res, error);
+    }
+  });
+
+router.get('/documents', authenticate, async (req, res) => {
   try {
+    if (ragDb.enabled) {
+      const result = await rag.list(scopeOwner(req.query));
+      return res.json({ success: true, documents: result });
+    }
     const { platform, platformUserId } = req.query;
     const result = documents.listDocuments(platform, platformUserId);
     res.json({ success: true, ...result });
   } catch (err) {
+    if (ragDb.enabled) return handleRagError(res, err);
     console.error('[documents] List failed:', err.message);
     res.status(400).json({ success: false, error: err.message });
+  }
+});
+
+router.delete('/documents/:id', authenticate, requireRag, async (req, res) => {
+  try {
+    const removed = await rag.remove(req.params.id);
+    res.status(removed ? 202 : 404).json({ success: removed });
+  } catch (error) {
+    handleRagError(res, error);
+  }
+});
+
+router.post('/documents/:id/reindex', authenticate, requireRag, async (req, res) => {
+  try {
+    const queued = await rag.reindex(req.params.id);
+    res.status(queued ? 202 : 409).json({ success: queued });
+  } catch (error) {
+    handleRagError(res, error);
   }
 });
 

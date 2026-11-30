@@ -10,6 +10,7 @@
     "test:e2e": "node scripts/e2e/compose-e2e.js",
     "tg:set-webhook": "node src/platforms/telegram.js --set-webhook",
     "fb:check": "node scripts/fb-check.js",
+    "rag:migrate": "node scripts/rag-migrate.js",
     "lint": "eslint ."
   },
   "keywords": [
@@ -23,10 +24,12 @@
   "license": "MIT",
   "engines": { "node": ">=22.13" },
   "dependencies": {
+    "@supabase/storage-js": "^2.119.2",
     "dotenv": "^16.4.5",
     "express": "^4.19.2",
     "mammoth": "^1.12.2",
-    "pdf-parse": "^2.4.5"
+    "pdf-parse": "^2.4.5",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

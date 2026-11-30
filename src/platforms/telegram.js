@@ -92,6 +92,8 @@ async function handleWebhook(body, onMessage, onDocument, onUnsupportedMessage, 
   }
 
   const chatId = message.chat && message.chat.id;
+  const privateChat = message.chat?.type === 'private';
+  const meta = { edited, ...(privateChat ? { privateChat } : {}) };
   const text = message.text && telegramToRcText(message.text);
   const caption = message.caption;
   const document = message.document;
@@ -116,15 +118,15 @@ async function handleWebhook(body, onMessage, onDocument, onUnsupportedMessage, 
 
   if (text) {
     log.info('[telegram] Received message', { chatId, type: edited ? 'edited_text' : 'text', length: text.length });
-    await onMessage(chatId, text, { edited });
+    await onMessage(chatId, text, meta);
   } else if (document) {
     log.info('[telegram] Received document', { chatId, type: 'document', filenameLength: String(document.file_name || document.file_id || '').length });
     if (onDocument) {
-      await onDocument(chatId, document, caption);
+      await onDocument(chatId, document, caption, meta);
     }
   } else if (mediaType !== 'unsupported' && onMedia) {
     log.info('[telegram] Received media', { chatId, type: mediaType });
-    await onMedia(chatId, mediaType, message[mediaType], caption);
+    await onMedia(chatId, mediaType, message[mediaType], caption, meta);
   } else {
     log.info('[telegram] Received message', { chatId, type: mediaType, length: 0 });
     if (onUnsupportedMessage) {

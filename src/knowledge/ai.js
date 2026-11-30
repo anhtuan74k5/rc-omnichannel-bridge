@@ -16,6 +16,9 @@
  */
 
 const documents = require('./documents');
+const ragAnswers = require('./rag/answers');
+const ragDb = require('./rag/db');
+const ragStore = require('./rag/store');
 const liveLookup = require('./liveLookup');
 const { fetchWithTimeout } = require('../lib/httpClient');
 const { log } = require('../lib/logger');
@@ -160,7 +163,9 @@ async function askAI(customerMessage, context = {}) {
     { role: 'system', content: buildRuntimeContext() },
     { role: 'user', content: customerMessage },
   ];
-  const liveContext = await liveLookup.getLiveContext(customerMessage);
+  const documentQuestion = ragDb.enabled && (context.documentId || ragStore.refersToFile(customerMessage)
+    || /\.(?:pdf|docx|txt|md|csv|tsv|json)\b/i.test(customerMessage));
+  const liveContext = documentQuestion ? null : await liveLookup.getLiveContext(customerMessage);
   if (liveContext && liveContext.directReply) {
     console.log('[ai] Live lookup returned a direct reply.');
     return { handled: true, reply: liveContext.directReply };
@@ -173,7 +178,13 @@ async function askAI(customerMessage, context = {}) {
     });
   }
 
-  if (!liveContext && context.platform && context.platformUserId) {
+  const prepared = !liveContext && context.platform && context.platformUserId
+    ? await ragAnswers.prepare(customerMessage, context) : null;
+  if (prepared?.directReply) return { handled: true, reply: prepared.directReply };
+  if (prepared) {
+    messages = prepared.messages;
+    if (prepared.focused && !prepared.excerpts.length) return { handled: false };
+  } else if (!liveContext && context.platform && context.platformUserId) {
     const retrieval = documents.retrieveRelevantChunks(
       context.platform,
       context.platformUserId,
@@ -216,12 +227,13 @@ async function askAI(customerMessage, context = {}) {
       model: AI_MODEL,
       messages,
       temperature: 0.3,
+      ...(prepared ? { response_format: { type: 'json_object' } } : {}),
     }),
   }, { timeoutMs: ENV.aiTimeoutMs, retries: 0 });
 
   const data = await res.json();
   if (!res.ok) {
-    throw new Error(ERRORS.ai.api(res.status, data));
+    throw new Error(prepared ? `AI API returned HTTP ${res.status}.` : ERRORS.ai.api(res.status, data));
   }
 
   const content = data.choices && data.choices[0] && data.choices[0].message
@@ -231,9 +243,10 @@ async function askAI(customerMessage, context = {}) {
   // Parse the JSON response from the AI.
   try {
     const parsed = JSON.parse(content);
+    if (prepared) return ragAnswers.render(parsed, prepared);
     console.log(`[ai] AI decision: handled=${parsed.handled}`);
     return parsed;
-  } catch (err) {
+  } catch {
     log.warn('[ai] Could not parse AI response, defaulting to handoff', { length: String(content).length });
     return { handled: false };
   }

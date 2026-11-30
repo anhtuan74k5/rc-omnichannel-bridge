@@ -8,6 +8,9 @@ const rocketchat = require('./rocketchat/rocketchat');
 const facebook = require('./platforms/facebook');
 const telegram = require('./platforms/telegram');
 const ai = require('./knowledge/ai');
+const ragDb = require('./knowledge/rag/db');
+const ragWorker = require('./knowledge/rag/worker');
+const { statusMessage } = require('./knowledge/rag/answers');
 const { ENV } = require('./constants/config');
 const { app } = require('./app');
 const { facebookQueue, rcWebhook } = require('./runtime');
@@ -35,6 +38,16 @@ async function start() {
     process.exit(1);
   }
 
+  if (ragDb.enabled) {
+    try {
+      await ragWorker.assertReady();
+    } catch (error) {
+      console.error('[startup] RAG is unavailable:', error.code || error.message);
+      await ragDb.close();
+      process.exit(1);
+    }
+  }
+
   // Pre-login the agent so the first webhook is fast.
   try {
     await rocketchat.loginAgent();
@@ -43,6 +56,10 @@ async function start() {
     console.error('[startup] Check ROCKETCHAT_URL / credentials and try again.');
     process.exit(1);
   }
+
+  const stopRagWorker = ragDb.enabled
+    ? ragWorker.start((chatId, status, filename) => telegram.sendMessage(chatId, statusMessage(status, filename)))
+    : () => {};
 
   // Start the polling loop.
   setInterval(pollAgentMessages, POLL_INTERVAL_MS);
@@ -82,6 +99,7 @@ async function start() {
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
+    stopRagWorker();
     console.log(`[shutdown] ${signal} received; draining ${facebookQueue.size()} queued task(s).`);
     server.close();
     const drained = await facebookQueue.idle(10000);

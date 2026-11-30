@@ -6,6 +6,9 @@ const rocketchat = require('../rocketchat/rocketchat');
 const telegram = require('../platforms/telegram');
 const documents = require('../knowledge/documents');
 const ai = require('../knowledge/ai');
+const ragDb = require('../knowledge/rag/db');
+const rag = require('../knowledge/rag/store');
+const { statusMessage } = require('../knowledge/rag/answers');
 const { CHANNELS, ENV, FILES, MIME_TYPES } = require('../constants/config');
 const { MESSAGES } = require('../constants/messages');
 const { downloadTelegramFile, isTelegramFileTooLarge } = require('../media/telegramFiles');
@@ -14,8 +17,24 @@ const { forwardToRocketChat } = require('./forwardToRocketChat');
 const { relayMediaToRocketChat } = require('./mediaPipeline');
 
 /** Lets the AI answer questions about a readable document. Never blocks delivery. */
-async function indexDocumentForAi(chatId, file) {
+async function indexDocumentForAi(chatId, file, options) {
   if (!ai.isEnabled()) return;
+  if (ragDb.enabled) {
+    const owner = options.privateChat && rag.telegramOwner(chatId);
+    if (!owner || !rag.supports(file.filename)) return;
+    try {
+      const result = await rag.enqueue({ owner, ...file, notify: true });
+      if (!options.hasCaption) {
+        await telegram.sendMessage(chatId, statusMessage(result.status, result.filename));
+      }
+      return result.id;
+    } catch (error) {
+      console.warn('[rag] Telegram document could not be queued.');
+      const message = error instanceof rag.InputError ? error.message : MESSAGES.telegram.documentUploadFailed;
+      await telegram.sendMessage(chatId, message).catch(() => {});
+      return null;
+    }
+  }
   let result;
   try {
     result = await documents.uploadDocumentBuffer({
@@ -36,7 +55,7 @@ async function indexDocumentForAi(chatId, file) {
 }
 
 /** A file of any type goes to the agent; indexing it for the AI is extra. */
-async function handleTelegramDocument(chatId, document, caption) {
+async function handleTelegramDocument(chatId, document, caption, options = {}) {
   const filename = document.file_name || FILES.defaultDocument;
   let file = null;
   await relayMediaToRocketChat({
@@ -58,9 +77,9 @@ async function handleTelegramDocument(chatId, document, caption) {
     notices: { tooLarge: MESSAGES.telegram.mediaTooLarge, failed: MESSAGES.telegram.mediaUploadFailed },
     statusMessage: (name, reason) => MESSAGES.telegram.mediaUploadStatus('document', name, reason),
     afterUpload: async () => {
-      await indexDocumentForAi(chatId, file);
+      const documentId = await indexDocumentForAi(chatId, file, { ...options, hasCaption: Boolean(caption?.trim()) });
       if (caption && caption.trim()) {
-        await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim());
+        await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim(), { ...options, documentId });
       }
     },
   });
@@ -120,7 +139,7 @@ function getTelegramMediaDescriptor(messageType, media) {
   return null;
 }
 
-async function handleTelegramMedia(chatId, messageType, media, caption) {
+async function handleTelegramMedia(chatId, messageType, media, caption, options = {}) {
   const descriptor = getTelegramMediaDescriptor(messageType, media);
   if (!descriptor) {
     await handleUnsupportedTelegramMessage(chatId, messageType, caption);
@@ -146,7 +165,7 @@ async function handleTelegramMedia(chatId, messageType, media, caption) {
     statusMessage: (filename, reason) => MESSAGES.telegram.mediaUploadStatus(messageType, filename, reason),
     afterUpload: async () => {
       if (caption && caption.trim()) {
-        await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim());
+        await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim(), options);
       }
     },
     rethrow: true,

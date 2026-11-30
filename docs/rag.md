@@ -1,0 +1,99 @@
+# Cloud RAG
+
+The bridge stores original files in a private Supabase Storage bucket. PostgreSQL
+stores their ownership, indexing state, page references, text chunks and embeddings.
+One environment uses one `RAG_NAMESPACE`. Shared documents can be searched by
+Telegram, Messenger and Zalo in that namespace. Private document uploads and
+queries are enabled for direct Telegram chats and scoped by bot ID and chat ID.
+The bridge validates authorization before it retrieves excerpts for DeepSeek.
+
+## Provisioning
+
+1. Create a Supabase project for the target environment and a **private** Storage
+   bucket called `rag-files`. Set its upload limit to at least the bridge's
+   chosen `RAG_MAX_FILE_BYTES`. Obtain a server-only Supabase secret key and
+   save it to the bridge's secret store or local `.env`.
+2. Obtain a PostgreSQL connection for the schema owner. Use Direct or Session
+   pooler, since migrations use a session advisory lock. Configure certificate
+   verification with `sslmode=verify-full` and the provider's CA when needed.
+   Verify the allowed database connections in the target environment.
+3. Set `RAG_MIGRATION_DATABASE_URL` in the migration environment and apply the schema.
+
+```powershell
+npm run rag:migrate
+```
+
+4. Create a dedicated application login with the database provider or through an
+   authorized database administrator. Grant `CONNECT` on the database, `USAGE` on
+   the `rag` schema and the schema where `vector` is installed (usually
+   `extensions` on Supabase), and `SELECT, INSERT, UPDATE, DELETE` on
+   `rag.documents`, `rag.chunks` and `rag.document_focus`. The application login does not need table
+   ownership or schema creation privileges.
+5. Fill in `RAG_DATABASE_URL`, `RAG_SUPABASE_URL`, `RAG_SUPABASE_SECRET_KEY` and
+   the embedding service URL and model in `.env`. Set
+   `RAG_EMBEDDING_API_KEY` if the endpoint needs authentication. Use the same
+   embedding model for questions and documents. Use separate credentials for
+   `AI_*`, which control DeepSeek or the configured chat model. Keep
+   `RAG_MIGRATION_DATABASE_URL` out of the deployed bridge environment.
+6. Set `AI_ENABLED=true` and `RAG_ENABLED=true`. For Telegram polling, configure a
+   dedicated test bot and ensure one bridge consumes its updates. For Telegram
+   webhooks, set and register `TELEGRAM_WEBHOOK_SECRET`. Messenger webhooks
+   require `FB_APP_SECRET` when cloud RAG is on. Set `ADMIN_API_KEY` for
+   document management on the private bridge endpoint.
+
+Start the bridge. Set `ROCKETCHAT_URL` to the WeTeams dev workspace when running
+with Node. The bundled Compose stack uses its own Rocket.Chat.
+
+```powershell
+npm start
+```
+
+## Document lifecycle
+
+Use `Authorization: Bearer <ADMIN_API_KEY>` for these endpoints. Use
+`scope=shared` for company documents, or `platform=telegram&platformUserId=<id>`
+for a private Telegram document.
+
+| Request | Purpose |
+| --- | --- |
+| `POST /documents/upload` | JSON with scope, `filename` and `content` for text |
+| `POST /documents/upload/file?scope=shared&filename=policy.pdf` | Raw file body with `Content-Type: application/octet-stream` |
+| `GET /documents?scope=shared` | List documents and their current indexing status |
+| `POST /documents/:id/reindex` | Requeue an existing file after fixing an indexing failure or changing its embedding model |
+| `DELETE /documents/:id` | Immediately hide the document from new searches and queue removal of its original |
+
+Use `replaces=<id>` on the file upload URL or `replaces` in the JSON body to
+replace a ready document in the same scope. The current document stays searchable
+until its replacement is ready. Send a PDF/DOCX again if the original extraction
+failed because it was unreadable. PDF scans require OCR before upload. Supported
+file types are PDF, DOCX, TXT, MD, CSV, TSV and JSON.
+
+The background worker uses PostgreSQL to claim work and recover interrupted jobs.
+A temporarily failing embedding service triggers retries during indexing and
+keyword search during queries. Check document status through the authenticated
+API. Maintain backups of both the database and the bucket according to your
+data retention policy. Changing the embedding model requires reindexing existing
+documents for semantic search.
+
+When cloud RAG is enabled, re-upload the files from the legacy
+`data/documents/<platform>_<id>/original/` folders after verifying their scope.
+The old store is still used when cloud RAG is disabled. Original files and
+excerpts use the storage and model services configured above. Use test files
+approved for those services for the first run.
+
+## Verification
+
+Send a text PDF in a private Telegram chat, wait for the ready message, then ask
+a question phrased differently from the file. Verify the answer cites the correct
+page in Telegram and WeTeams. Repeat with another Telegram user and check that
+only the shared source is available to that user. Try a question without enough
+evidence and verify the existing staff handoff. Test replacement and deletion
+from the private admin endpoint.
+
+The integration test expects `RAG_TEST_DATABASE_URL` to be a disposable
+PostgreSQL database with pgvector available. It mocks the remote HTTP services
+and uses real PostgreSQL queries, worker extraction and HTTP routes.
+
+```powershell
+node --test test/rag.test.js
+```

@@ -94,7 +94,9 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
   let aiDeclined = false;
   if (ai.isEnabled() && !aiPaused) {
     try {
-      const decision = await ai.askAI(text, { platform, platformUserId });
+      const decision = await ai.askAI(text, {
+        platform, platformUserId, privateChat: options.privateChat, documentId: options.documentId,
+      });
       if (decision.handled && decision.reply) {
         aiReply = decision.reply;
         console.log(`[ai] AI auto-replied to ${platform}:${platformUserId}.`);
@@ -114,6 +116,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     // 4. Send the visitor message into the room.
     await rocketchat.sendMessageToRocketChat(visitorToken, roomId, text);
     timer.mark('rocketchat');
+    if (!aiPaused && isAiPaused(mapping.findByPlatformUser(platform, platformUserId))) return;
 
     // 5. If AI handled it, also send the AI reply into the room so the agent
     //    can see the full AI conversation in Omnichannel, AND send it to the
