@@ -24,3 +24,4 @@ CODEBASE_AUDIT_REPORT.md
 Dockerfile
 docker-compose*.yml
 deploy
+backups

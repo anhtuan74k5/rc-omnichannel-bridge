@@ -24,3 +24,6 @@ floorplan/
 
 # Personal setup notes, kept local
 guide.md
+
+# Server backups (deploy/bootstrap.sh)
+backups/
