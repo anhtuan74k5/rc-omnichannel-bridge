@@ -297,6 +297,8 @@ Tokens and secrets are never written to the log.
 | `AI_HANDOFF_MESSAGE` | see `src/constants/messages.js` | Sent when the AI hands over to an agent |
 | `AI_RESUME_AFTER_MINUTES` | `30` | AI stays silent in a room this long after a handoff or an agent reply |
 | `AI_TIMEOUT_MS` | `30000` | A slower AI answer is dropped and the message goes to an agent |
+| `AI_JSON_MODE` | `true` | Ask for a JSON answer (`response_format`); retried without it if the provider rejects it |
+| `AI_MAX_TOKENS` | `4096` | Longest answer the model may produce; `0` keeps the provider's default |
 | `ADMIN_API_KEY` | empty | Bearer key for `/documents`; empty disables both document routes (`503`) |
 | `REQUEST_BODY_LIMIT` | `2mb` | Body limit for `/documents/upload` only |
 | `DOCUMENT_CHUNK_SIZE` | `1200` | Document chunk size |
