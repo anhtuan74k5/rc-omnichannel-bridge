@@ -233,7 +233,7 @@ async function askAI(customerMessage, context = {}) {
     const parsed = JSON.parse(content);
     console.log(`[ai] AI decision: handled=${parsed.handled}`);
     return parsed;
-  } catch (err) {
+  } catch {
     log.warn('[ai] Could not parse AI response, defaulting to handoff', { length: String(content).length });
     return { handled: false };
   }

@@ -126,7 +126,7 @@ function resolveTimeOptions(options = {}) {
   try {
     new Intl.DateTimeFormat(DEFAULT_TIME_LOCALE, { timeZone });
     return { locale: options.locale || DEFAULT_TIME_LOCALE, timeZone, now: options.now };
-  } catch (err) {
+  } catch {
     return { locale: options.locale || DEFAULT_TIME_LOCALE, timeZone: DEFAULT_TIME_ZONE, now: options.now };
   }
 }
