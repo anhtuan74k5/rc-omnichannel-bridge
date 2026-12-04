@@ -26,7 +26,11 @@ function createPollScheduler({ now = Date.now, hotWindowMs = 10 * 60 * 1000, hot
   const keyOf = (entry) => `${entry.platform}:${entry.platformUserId}`;
 
   function isHot(entry, time) {
-    const last = Math.max(Number(entry.lastInboundAt) || 0, Number(entry.lastMessageTimestamp) || 0);
+    const last = Math.max(
+      Number(entry.lastInboundAt) || 0,
+      Number(entry.lastMessageTimestamp) || 0,
+      Number(entry.agentActiveAt) || 0
+    );
     return last > 0 && time - last <= hotWindowMs;
   }
 

@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+// Retry pauses are covered by delivery-retries.test.js.
+process.env.ROCKETCHAT_RETRY_BASE_MS = '0';
+process.env.ROCKETCHAT_RETRY_WINDOW_MS = '0';
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -233,9 +236,9 @@ test('a refused message with another error is not treated as a closed room', asy
   t.after(() => { global.fetch = original; });
   seedEntry('other-1', 'room-x');
   global.fetch = async (url) => (String(url).endsWith('/api/v1/livechat/message')
-    ? json({ success: false, error: 'invalid-token' }, 400)
+    ? json({ success: false, error: 'message-length-exceeds-character-limit' }, 400)
     : json({ room: { _id: 'room-x' } }));
-  await assert.rejects(rocketchat.sendMessageToRocketChat('visitor_other-1', 'room-x', 'hi'), /invalid-token/);
+  await assert.rejects(rocketchat.sendMessageToRocketChat('visitor_other-1', 'room-x', 'hi'), /message-length-exceeds/);
 });
 
 test('an upload refused with 403 unauthorized recovers when the room moved on', async (t) => {

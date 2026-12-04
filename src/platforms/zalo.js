@@ -111,20 +111,26 @@ function postMessage(userId, message) {
 }
 
 /** Send text verbatim, split into parts of at most 2000 characters, in order. */
-async function sendMessage(userId, text) {
+async function sendMessage(userId, text, { skipParts = 0 } = {}) {
+  const parts = splitByUtf16(String(text || ''), ZALO_TEXT_LIMIT);
   let last = null;
-  for (const part of splitByUtf16(String(text || ''), ZALO_TEXT_LIMIT)) {
-    log.info('[zalo] Sending message', { userId, type: 'text', length: part.length });
-    last = await postMessage(userId, { text: part });
+  for (let i = skipParts; i < parts.length; i += 1) {
+    log.info('[zalo] Sending message', { userId, type: 'text', length: parts[i].length });
+    try {
+      last = await postMessage(userId, { text: parts[i] });
+    } catch (error) {
+      error.partsSent = i;
+      throw error;
+    }
   }
   log.info('[zalo] Message sent', { userId, type: 'text' });
   return last;
 }
 
 /** Agent text: Zalo shows plain text, so Markdown markers are removed. */
-async function sendAgentMessage(userId, text, { timeZone } = {}) {
+async function sendAgentMessage(userId, text, { timeZone, skipParts } = {}) {
   const plain = rcMarkdownToPlainText(text, { timeOptions: { timeZone } });
-  return plain.trim() ? sendMessage(userId, plain) : null;
+  return plain.trim() ? sendMessage(userId, plain, { skipParts }) : null;
 }
 
 /** The file types the OA upload endpoints accept; anything else cannot be sent. */

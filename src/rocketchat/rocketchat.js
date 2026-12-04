@@ -27,6 +27,11 @@ const ROCKETCHAT_URL = ENV.rocketchatUrl.replace(/\/+$/, '');
 let agentSession = null; // { authToken, userId, expiresAt }
 const visitorMutexes = new Map();
 const roomMutexes = new Map();
+const recoveryMutexes = new Map();
+// Tokens Rocket.Chat no longer knows -> the customer they belonged to.
+const replacedTokens = new Map();
+// The Livechat default is only the latest 20 messages.
+const HISTORY_LIMIT = 100;
 
 function withMutex(mutexes, key, task) {
   const previous = mutexes.get(key) || Promise.resolve();
@@ -151,7 +156,7 @@ async function registerVisitor(visitor) {
  * Returns the customer's visitor token, registering the visitor on Rocket.Chat
  * (POST /api/v1/livechat/visitor) the first time. The token is all that protects
  * a visitor's chat history in the Livechat API, so it is random and kept in the
- * mapping store; the caller saves the returned value.
+ * mapping store; it is saved here.
  *
  * A guessable token from an older version is replaced once no room is open.
  * Rocket.Chat matches a visitor by e-mail, so registering the new token with the
@@ -181,6 +186,8 @@ async function getOrCreateVisitor(platformUserId, name, { platform, department }
     log.info('[rocketchat] Creating visitor', { platformUserId: id, nameLength: String(name || '').length });
     if (replace) await registerVisitor({ ...visitor, email: `${id}@bridge.local` });
     await registerVisitor(visitor);
+    // Saved inside the mutex, so an overlapping call reuses it instead of registering another.
+    if (entry) mapping.update(entry, { visitorToken });
 
     log.info(replace ? '[rocketchat] Replaced a guessable visitor token' : '[rocketchat] Visitor created', { visitorToken });
     return visitorToken;
@@ -229,6 +236,7 @@ const roomStateReset = () => ({
   processedMessageIds: [],
   aiHandoffAt: 0,
   agentActiveAt: 0,
+  aiOutageNoticeAt: 0,
 });
 
 /** The room the agent closed; the visitor's next message needs a fresh room. */
@@ -240,6 +248,46 @@ function isRoomClosedError(error) {
 function isMaybeRoomClosedUpload(error) {
   return Boolean(error) && (error.status === 401 || error.status === 403) && /unauthorized/i.test(error.message || '');
 }
+
+const isBadRequest = (error, code) => Boolean(error) && error.status === 400
+  && new RegExp(code, 'i').test(`${error.message} ${JSON.stringify(error.body || '')}`);
+/** Rocket.Chat was reinstalled, or the visitor was deleted. */
+const isUnknownVisitorError = (error) => isBadRequest(error, 'invalid-token');
+const isUnknownRoomError = (error) => isBadRequest(error, 'invalid-room');
+
+/** Forget what Rocket.Chat no longer knows, so the next step creates it again. */
+function forgetStaleConversation(entry, error, used = {}) {
+  // A late answer about a pair that was already replaced changes nothing.
+  if ('visitorToken' in used && entry.visitorToken !== used.visitorToken) return false;
+  if ('roomId' in used && entry.roomId !== used.roomId) return false;
+  const visitorGone = isUnknownVisitorError(error);
+  if (visitorGone && entry.visitorToken) replacedTokens.set(entry.visitorToken, entry);
+  mapping.update(entry, { ...(visitorGone ? { visitorToken: null } : {}), roomId: null, ...roomStateReset() });
+  log.warn(`[rocketchat] Saved ${visitorGone ? 'visitor' : 'room'} no longer exists; it will be created again`, {
+    platform: entry.platform,
+  });
+  return true;
+}
+
+/**
+ * Recreate the visitor and/or room behind a stale pair. Returns the pair to use,
+ * or null when no saved customer owns the old token.
+ */
+async function recoverConversation(oldToken, oldRoomId, error) {
+  const entry = mapping.findByVisitorToken(oldToken) || replacedTokens.get(oldToken);
+  if (!entry) return null;
+  return withMutex(recoveryMutexes, `${entry.platform}:${entry.platformUserId}`, async () => {
+    forgetStaleConversation(entry, error, { visitorToken: oldToken, roomId: oldRoomId });
+    if (!entry.visitorToken) {
+      const token = await getOrCreateVisitor(entry.platformUserId, entry.displayName, { platform: entry.platform });
+      mapping.update(entry, { visitorToken: token });
+    }
+    const roomId = entry.roomId || await getOrCreateRoom(entry.visitorToken);
+    return { visitorToken: entry.visitorToken, roomId };
+  });
+}
+
+const isStaleError = (error) => isUnknownVisitorError(error) || isUnknownRoomError(error);
 
 /**
  * After a room was closed Rocket.Chat opens a new one on
@@ -285,6 +333,11 @@ async function sendMessageToRocketChat(visitorToken, roomId, text) {
   try {
     return await postVisitorMessage(visitorToken, roomId, text);
   } catch (error) {
+    if (isStaleError(error)) {
+      const fresh = await recoverConversation(visitorToken, roomId, error);
+      if (!fresh) throw error;
+      return postVisitorMessage(fresh.visitorToken, fresh.roomId, text);
+    }
     if (!isRoomClosedError(error)) throw error;
     const currentRoomId = await resolveCurrentRoom(visitorToken, roomId);
     if (!currentRoomId) throw error;
@@ -296,10 +349,17 @@ async function uploadLivechatFile(visitorToken, roomId, file) {
   try {
     return await postLivechatFile(visitorToken, roomId, file);
   } catch (error) {
-    if (!isMaybeRoomClosedUpload(error)) throw error;
-    const currentRoomId = await resolveCurrentRoom(visitorToken, roomId);
-    if (!currentRoomId) throw error;
-    return postLivechatFile(visitorToken, currentRoomId, file);
+    if (!isMaybeRoomClosedUpload(error) && !isStaleError(error)) throw error;
+    let target = null;
+    try {
+      const currentRoomId = await resolveCurrentRoom(visitorToken, roomId);
+      if (currentRoomId) target = { visitorToken, roomId: currentRoomId };
+    } catch (lookupError) {
+      if (!isStaleError(lookupError)) throw lookupError;
+      target = await recoverConversation(visitorToken, roomId, lookupError);
+    }
+    if (!target) throw error;
+    return postLivechatFile(target.visitorToken, target.roomId, file);
   }
 }
 
@@ -428,7 +488,8 @@ function extractAttachments(message) {
  * messages (oldest first).
  */
 async function pollNewAgentMessages(roomId, visitorToken, lastMessageTimestamp, processedMessageIds = []) {
-  const url = `${API.rocketChat.messagesHistoryPath}/${encodeURIComponent(roomId)}?token=${encodeURIComponent(visitorToken)}`;
+  const url = `${API.rocketChat.messagesHistoryPath}/${encodeURIComponent(roomId)}`
+    + `?token=${encodeURIComponent(visitorToken)}&limit=${HISTORY_LIMIT}`;
   const body = await rcFetch(url);
 
   const messages = (body && body.messages) || [];
@@ -456,6 +517,10 @@ async function pollNewAgentMessages(roomId, visitorToken, lastMessageTimestamp, 
 
   // The agent (or an automation) closed the conversation: tell the caller so it
   // can stop polling this room and open a new one on the customer's next message.
+  // A full page was cut off: anything older than this was not returned.
+  newMessages.oldestTs = messages.length >= HISTORY_LIMIT
+    ? Math.min(...messages.map((m) => new Date(m.ts).getTime()))
+    : 0;
   newMessages.closed = messages.some((m) => m.t === 'livechat-close');
   return newMessages;
 }
@@ -463,6 +528,9 @@ async function pollNewAgentMessages(roomId, visitorToken, lastMessageTimestamp, 
 module.exports = {
   roomStateReset,
   isRoomClosedError,
+  isUnknownVisitorError,
+  isUnknownRoomError,
+  forgetStaleConversation,
   isMaybeRoomClosedUpload,
   loginAgent,
   getOrCreateVisitor,

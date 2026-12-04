@@ -10,7 +10,7 @@ const telegram = require('./platforms/telegram');
 const ai = require('./knowledge/ai');
 const { ENV } = require('./constants/config');
 const { app } = require('./app');
-const { facebookQueue, rcWebhook } = require('./runtime');
+const { facebookQueue, agentDeliveryQueue, rcWebhook } = require('./runtime');
 const { pollAgentMessages } = require('./outbound/pollAgentMessages');
 const { pollTelegramUpdates } = require('./inbound/pollTelegram');
 
@@ -84,7 +84,7 @@ async function start() {
     shuttingDown = true;
     console.log(`[shutdown] ${signal} received; draining ${facebookQueue.size()} queued task(s).`);
     server.close();
-    const drained = await facebookQueue.idle(10000);
+    const drained = (await Promise.all([facebookQueue.idle(10000), agentDeliveryQueue.idle(10000)])).every(Boolean);
     if (!drained) console.warn('[shutdown] Timed out; some queued tasks were dropped.');
     process.exit(0);
   };

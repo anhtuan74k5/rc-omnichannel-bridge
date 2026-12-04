@@ -6,6 +6,8 @@
 
 const rocketchat = require('../rocketchat/rocketchat');
 const { ensureRocketChatRoom } = require('./rocketchatRoom');
+const { rateLimiter } = require('../runtime');
+const { MESSAGES } = require('../constants/messages');
 
 /**
  * @param {object} o
@@ -24,6 +26,20 @@ const { ensureRocketChatRoom } = require('./rocketchatRoom');
  * @param {boolean} [o.rethrow]     rethrow non-"too large" errors after reporting
  */
 async function relayMediaToRocketChat(o) {
+  // Files count against the same per-customer limit as text.
+  const limit = rateLimiter.check(`${o.platform}:${o.userId}`);
+  if (!limit.allowed) {
+    console.warn(`[ratelimit] Dropping ${o.type} ${o.origin}.`);
+    if (limit.notify) {
+      try {
+        await o.sendNotice(MESSAGES.routing.rateLimited);
+      } catch (err) {
+        console.error(`[${o.platform}] Failed to send rate-limit notice:`, err.message);
+      }
+    }
+    return;
+  }
+
   let filename = o.filename;
   try {
     const downloaded = await o.download();

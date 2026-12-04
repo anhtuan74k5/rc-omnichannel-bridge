@@ -60,7 +60,8 @@ async function handleTelegramDocument(chatId, document, caption) {
     afterUpload: async () => {
       await indexDocumentForAi(chatId, file);
       if (caption && caption.trim()) {
-        await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim());
+        // The file already counted against the rate limit.
+        await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim(), { skipRateLimit: true });
       }
     },
   });
@@ -146,7 +147,8 @@ async function handleTelegramMedia(chatId, messageType, media, caption) {
     statusMessage: (filename, reason) => MESSAGES.telegram.mediaUploadStatus(messageType, filename, reason),
     afterUpload: async () => {
       if (caption && caption.trim()) {
-        await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim());
+        // The file already counted against the rate limit.
+        await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim(), { skipRateLimit: true });
       }
     },
     rethrow: true,

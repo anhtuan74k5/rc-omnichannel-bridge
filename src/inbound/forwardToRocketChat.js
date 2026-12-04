@@ -43,7 +43,9 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
   const known = mapping.findByPlatformUser(platform, platformUserId);
 
   // Per-customer rate limit: skip the message (and the AI) once a customer floods.
-  const limit = rateLimiter.check(`${platform}:${platformUserId}`);
+  const limit = options.skipRateLimit
+    ? { allowed: true }
+    : rateLimiter.check(`${platform}:${platformUserId}`);
   if (!limit.allowed) {
     console.warn(`[ratelimit] Dropping message from ${platform}:${platformUserId}.`);
     if (limit.notify) {
@@ -119,6 +121,8 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     //    can see the full AI conversation in Omnichannel, AND send it to the
     //    customer on the platform.
     if (aiReply) {
+      const entry = mapping.findByPlatformUser(platform, platformUserId);
+      if (entry && entry.aiOutageNoticeAt) mapping.update(entry, { aiOutageNoticeAt: 0 });
       await rocketchat.sendMessageToRocketChat(
         visitorToken,
         roomId,
@@ -131,20 +135,23 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
         console.error(`[${platform}] Failed to send AI reply back to platform:`, err.message);
       }
     } else if (ai.isEnabled() && !aiPaused) {
-      // Tell the customer once; from now on messages go straight to the agent.
-      await rocketchat.sendMessageToRocketChat(
-        visitorToken,
-        roomId,
-        MESSAGES.bridge.aiHandoffForRoom(AI_HANDOFF_MESSAGE)
-      );
-      if (aiDeclined) {
-        const entry = mapping.findByPlatformUser(platform, platformUserId);
-        if (entry) mapping.update(entry, { aiHandoffAt: Date.now() });
-      }
-      try {
-        await sendReplyToPlatform(platform, platformUserId, AI_HANDOFF_MESSAGE);
-      } catch (err) {
-        console.error(`[${platform}] Failed to send handoff notice back to platform:`, err.message);
+      const entry = mapping.findByPlatformUser(platform, platformUserId);
+      // While the AI is failing, say so once, not after every message.
+      const alreadyTold = !aiDeclined && entry
+        && Date.now() - (Number(entry.aiOutageNoticeAt) || 0) < ENV.aiResumeAfterMs;
+      if (!alreadyTold) {
+        // Tell the customer once; from now on messages go straight to the agent.
+        await rocketchat.sendMessageToRocketChat(
+          visitorToken,
+          roomId,
+          MESSAGES.bridge.aiHandoffForRoom(AI_HANDOFF_MESSAGE)
+        );
+        if (entry) mapping.update(entry, aiDeclined ? { aiHandoffAt: Date.now() } : { aiOutageNoticeAt: Date.now() });
+        try {
+          await sendReplyToPlatform(platform, platformUserId, AI_HANDOFF_MESSAGE);
+        } catch (err) {
+          console.error(`[${platform}] Failed to send handoff notice back to platform:`, err.message);
+        }
       }
     }
   } catch (err) {

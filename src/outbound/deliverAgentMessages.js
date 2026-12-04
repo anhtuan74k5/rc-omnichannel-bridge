@@ -12,42 +12,87 @@ const { MESSAGES } = require('../constants/messages');
 const { dumpRocketChatMessage } = require('../lib/debugDump');
 const { downloadRocketChatFile, isPermanentDownloadError } = require('../media/rocketchatFiles');
 const { classifyDeliveryError } = require('../core/deliveryErrors');
+const { createDeliveryRetries } = require('../core/deliveryRetries');
+const { stripQuoteLinks } = require('../core/textFormat');
 const { agentDeliveryQueue } = require('../runtime');
 const { sendReplyToPlatform } = require('./sendReply');
 const { sendAttachmentToPlatform, mediaDeliveryFailedMessage } = require('./sendAttachment');
 const { alertCredentialsRejected, notifyDeliveryFailure } = require('./deliveryNotices');
 
-const messageRetryCounts = new Map();
+const retries = createDeliveryRetries();
 const MAX_PROCESSED_MESSAGE_IDS = 200;
 const MEDIA_PLATFORMS = new Set(['telegram', 'facebook', 'zalo']);
 const completedAttachmentKeys = new Map();
+// Long texts: how many parts already reached the customer, so a retry resumes.
+const textProgress = new Map(); // retryKey -> { text, sent }
 
-function markMessageProcessed(entry, messageId, timestamp) {
+/**
+ * `moveCursor`: only a polled batch of the current room may advance the polling
+ * cursor. A pushed message says nothing about the ones before it.
+ */
+function markMessageProcessed(entry, messageId, timestamp, { moveCursor = true } = {}) {
   const processedMessageIds = Array.isArray(entry.processedMessageIds)
     ? entry.processedMessageIds.filter((id) => id !== messageId)
     : [];
   if (messageId) processedMessageIds.push(messageId);
   entry.processedMessageIds = processedMessageIds.slice(-MAX_PROCESSED_MESSAGE_IDS);
-  entry.lastMessageTimestamp = Math.max(entry.lastMessageTimestamp || 0, timestamp);
+  if (moveCursor) entry.lastMessageTimestamp = Math.max(entry.lastMessageTimestamp || 0, timestamp);
   mapping.update(entry, {
     lastMessageTimestamp: entry.lastMessageTimestamp,
     processedMessageIds: entry.processedMessageIds,
   });
 }
 
+const idOf = (msg) => msg._id || `${new Date(msg.ts).getTime()}:${msg.msg || ''}`;
+
 /**
  * Deliver agent messages (from polling or the Rocket.Chat webhook) to the
  * customer's platform. Runs one at a time per customer, and skips messages the
  * other path already delivered, so webhook + polling never send twice.
+ * `complete` marks a polled batch, which holds every undelivered message; a
+ * pushed batch must not overtake one that is still waiting for a retry.
+ * `roomId` is the room the batch came from and `fetchedAt` when it was requested;
+ * the customer may have moved on since.
  * Resolves `{ pending }`: true when a message is waiting for a retry.
  */
-function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)) {
-  return agentDeliveryQueue.enqueue(`${entry.platform}:${entry.platformUserId}`, async () => {
+function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed), {
+  complete = false, roomId: batchRoomId = entry.roomId, fetchedAt = Infinity,
+} = {}) {
+  const customer = `${entry.platform}:${entry.platformUserId}`;
+  return agentDeliveryQueue.enqueue(customer, async () => {
     const seen = new Set(entry.processedMessageIds || []);
     const newMessages = messages.filter((m) => !m._id || !seen.has(m._id));
     // A human answered: keep the AI quiet in this room for a while.
     if (newMessages.some((m) => (m.msg && m.msg !== 'connected') || rocketchat.extractAttachments(m).length > 0)) {
       mapping.update(entry, { agentActiveAt: Date.now() });
+    }
+
+    const mark = (messageId, ts) => markMessageProcessed(entry, messageId, ts, {
+      moveCursor: complete && entry.roomId === batchRoomId,
+    });
+    // Only the message being waited for may end its own wait.
+    const settle = (id) => {
+      const state = retries.get(customer);
+      if (state && state.messageId === id) retries.clear(customer);
+    };
+
+    const waiting = retries.get(customer);
+    if (waiting && !newMessages.some((m) => idOf(m) === waiting.messageId)) {
+      if (waiting.roomId !== entry.roomId) {
+        // The customer is in a new room; tell the agent there. Without a room yet, keep it.
+        if (entry.roomId) {
+          retries.clear(customer);
+          await notifyDeliveryFailure(entry, 'tin nhắn của cuộc trò chuyện trước', 'phòng đã đổi trước khi gửi được');
+        }
+      } else if (batchRoomId === waiting.roomId) {
+        // Sending a later message first would break the order. A poll requested
+        // before the failure cannot say whether the message still exists.
+        if (!complete || waiting.since >= fetchedAt) return { pending: true };
+        retries.clear(customer);
+        if (messages.oldestTs > waiting.ts) {
+          await notifyDeliveryFailure(entry, 'tin nhắn', 'tin đã trôi khỏi 100 tin gần nhất');
+        } // otherwise it was deleted in Rocket.Chat
+      }
     }
 
     let deliveryPending = false; // a message is waiting for a retry
@@ -58,10 +103,15 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
         console.warn('[poll] Failed to dump message payload:', err.message);
       }
 
-      const text = msg.msg;
+      const text = stripQuoteLinks(msg.msg);
       const ts = new Date(msg.ts).getTime();
       const messageId = msg._id;
-      const retryKey = `${entry.platform}:${entry.platformUserId}:${messageId || `${ts}:${text || ''}`}`;
+      const id = idOf(msg);
+      if (retries.isTooEarly(customer, id)) {
+        deliveryPending = true;
+        break;
+      }
+      const retryKey = `${customer}:${id}`;
       const attachments = rocketchat.extractAttachments(msg);
       const completed = completedAttachmentKeys.get(retryKey) || new Set();
       const pendingAttachments = attachments.filter((attachment) => !completed.has(attachment.source));
@@ -70,7 +120,6 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
         && attachments.length > 0 && text !== 'connected') {
         let attachmentFailed = false;
         for (const attachment of pendingAttachments) {
-          const attachmentRetryKey = `${retryKey}:${attachment.source}`;
           try {
             const downloaded = await downloadRocketChatFile(attachment.source);
             await sendAttachmentToPlatform(entry.platform, entry.platformUserId, {
@@ -81,47 +130,53 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
               size: downloaded.buffer.length,
             }, completed.size === 0 ? text : '');
             completed.add(attachment.source);
-            messageRetryCounts.delete(attachmentRetryKey);
+            settle(id);
           } catch (err) {
             console.error(`[poll] Failed to forward attachment ${attachment.filename} to ${entry.platform}:`, err.message);
             const failure = classifyDeliveryError(entry.platform, err);
             if (failure.kind === 'auth') alertCredentialsRejected(entry.platform, failure.reason);
+            if (err.mediaDelivered) {
+              // The file arrived; only the rest of a long caption did not.
+              completed.add(attachment.source);
+              settle(id);
+              await notifyDeliveryFailure(entry, `phần còn lại của chú thích file "${attachment.filename}"`, failure.reason);
+              continue;
+            }
             const downloadFailed = isPermanentDownloadError(err);
             const permanent = downloadFailed || failure.kind === 'permanent';
-            const retries = (messageRetryCounts.get(attachmentRetryKey) || 0) + 1;
-            if (permanent || retries >= ENV.rocketChatMaxMessageRetries) {
-              completed.add(attachment.source);
-              messageRetryCounts.delete(attachmentRetryKey);
-              await notifyDeliveryFailure(
-                entry,
-                `file "${attachment.filename}"`,
-                downloadFailed ? 'không tải được file từ Rocket.Chat' : failure.reason
-              );
-            } else {
-              messageRetryCounts.set(attachmentRetryKey, retries);
+            if (!permanent && !retries.fail(customer, {
+              key: `${retryKey}:${attachment.source}`, messageId: id, roomId: batchRoomId, ts,
+            }).giveUp) {
               attachmentFailed = true;
+              break;
             }
+            // Given up: tell the agent and, once, the customer.
+            completed.add(attachment.source);
+            settle(id);
+            await notifyDeliveryFailure(
+              entry,
+              `file "${attachment.filename}"`,
+              downloadFailed ? 'không tải được file từ Rocket.Chat' : failure.reason
+            );
             try {
               await sendReplyToPlatform(entry.platform, entry.platformUserId, mediaDeliveryFailedMessage(entry.platform, attachment.filename));
             } catch (noticeErr) {
               console.error('[poll] Failed to send attachment error notice:', noticeErr.message);
             }
-            if (attachmentFailed) break;
           }
         }
         if (attachmentFailed) {
           completedAttachmentKeys.set(retryKey, completed);
           deliveryPending = true;
-          continue;
+          break; // later messages wait for this one
         }
         completedAttachmentKeys.delete(retryKey);
-        messageRetryCounts.delete(retryKey);
-        markMessageProcessed(entry, messageId, ts);
+        mark(messageId, ts);
         continue;
       }
 
       if (!text || text === 'connected') {
-        markMessageProcessed(entry, messageId, ts);
+        mark(messageId, ts);
         continue;
       }
 
@@ -129,29 +184,37 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
         `[poll] New agent message in room ${entry.roomId} -> ${entry.platform}:${entry.platformUserId}`
       );
 
+      const progress = textProgress.get(retryKey);
+      // An edited message is sent again from the start.
+      const skipParts = progress && progress.text === text ? progress.sent : 0;
       try {
         if (entry.platform === 'facebook') {
           // Messenger has no formatting or date entity: plain text, split at 2000.
-          await facebook.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone });
+          await facebook.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone, skipParts });
         } else if (entry.platform === 'telegram') {
           // Agent text only: render Rocket.Chat Markdown (bold/italic/strike/code).
-          await telegram.sendMessage(entry.platformUserId, text, { markdown: true });
+          await telegram.sendMessage(entry.platformUserId, text, { markdown: true, skipParts });
         } else if (entry.platform === 'zalo') {
-          await zalo.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone });
+          await zalo.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone, skipParts });
         }
-        messageRetryCounts.delete(retryKey);
-        markMessageProcessed(entry, messageId, ts);
+        textProgress.delete(retryKey);
+        settle(id);
+        mark(messageId, ts);
       } catch (err) {
         console.error(`[poll] Failed to forward message ${msg._id} to ${entry.platform}:`, err.message);
         const failure = classifyDeliveryError(entry.platform, err);
         if (failure.kind === 'auth') alertCredentialsRejected(entry.platform, failure.reason);
-        const retries = (messageRetryCounts.get(retryKey) || 0) + 1;
-        messageRetryCounts.set(retryKey, retries);
         // Retrying cannot fix a blocked customer or a closed 24 h window.
-        if (failure.kind === 'permanent' || retries >= ENV.rocketChatMaxMessageRetries) {
-          console.error(`[poll] Giving up on message ${msg._id} (${failure.kind}) after ${retries} attempt(s).`);
-          messageRetryCounts.delete(retryKey);
-          markMessageProcessed(entry, messageId, ts);
+        const permanent = failure.kind === 'permanent';
+        const attempt = permanent ? null : retries.fail(customer, {
+          key: retryKey, messageId: id, roomId: batchRoomId, ts,
+        });
+        if (!permanent && err.partsSent > 0) textProgress.set(retryKey, { text, sent: err.partsSent });
+        if (permanent || attempt.giveUp) {
+          console.error(`[poll] Giving up on message ${msg._id} (${failure.kind}) after ${attempt ? attempt.attempts : 1} attempt(s).`);
+          textProgress.delete(retryKey);
+          settle(id);
+          mark(messageId, ts);
           await notifyDeliveryFailure(entry, 'tin nhắn', failure.reason);
         } else {
           deliveryPending = true;
@@ -162,7 +225,8 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
 
     // The agent closed the conversation and everything was delivered: stop
     // polling this room; the customer's next message opens a fresh one.
-    if (closed && !deliveryPending) {
+    // A late batch of an older room must not close the current one.
+    if (closed && !deliveryPending && entry.roomId === batchRoomId) {
       // Webhook and polling can both report the close; only the first one
       // (the room is still set) tells the customer.
       const firstClose = Boolean(entry.roomId);

@@ -27,6 +27,7 @@ const COUNTRY_ALIASES = new Map([
 ]);
 
 const { MESSAGES, WEATHER_CODES } = require('../constants/messages');
+const { fetchWithTimeout } = require('../lib/httpClient');
 
 function formatTemperature(value) {
   return String(value);
@@ -127,7 +128,7 @@ async function lookupPoliticalOfficeFromWikipedia(countryId, office) {
   if (!title) return null;
 
   const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${title}`;
-  const summaryRes = await fetch(summaryUrl, {
+  const summaryRes = await fetchWithTimeout(summaryUrl, {
     headers: {
       Accept: 'application/json',
       'User-Agent': 'rc-omnichannel-bridge/1.0',
@@ -142,7 +143,7 @@ async function lookupPoliticalOfficeFromWikipedia(countryId, office) {
   apiUrl.searchParams.set('prop', 'wikitext');
   apiUrl.searchParams.set('format', 'json');
 
-  const wikiRes = await fetch(apiUrl, {
+  const wikiRes = await fetchWithTimeout(apiUrl, {
     headers: {
       'User-Agent': 'rc-omnichannel-bridge/1.0',
     },
@@ -205,7 +206,7 @@ async function lookupWeather(message) {
   geoUrl.searchParams.set('language', 'vi');
   geoUrl.searchParams.set('format', 'json');
 
-  const geoRes = await fetch(geoUrl);
+  const geoRes = await fetchWithTimeout(geoUrl);
   const geoData = await geoRes.json();
   const place = geoData.results && geoData.results[0];
   if (!geoRes.ok || !place) {
@@ -220,7 +221,7 @@ async function lookupWeather(message) {
   forecastUrl.searchParams.set('current', 'temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m');
   forecastUrl.searchParams.set('timezone', 'auto');
 
-  const forecastRes = await fetch(forecastUrl);
+  const forecastRes = await fetchWithTimeout(forecastUrl);
   const forecast = await forecastRes.json();
   if (!forecastRes.ok || !forecast.current) {
     return null;
@@ -268,7 +269,7 @@ async function resolveCountryEntityId(countryName) {
   url.searchParams.set('format', 'json');
   url.searchParams.set('limit', '1');
 
-  const res = await fetch(url);
+  const res = await fetchWithTimeout(url);
   const data = await res.json();
   if (!res.ok || !data.search || !data.search[0]) {
     return '';
@@ -309,7 +310,7 @@ LIMIT 5`;
   url.searchParams.set('query', query);
   url.searchParams.set('format', 'json');
 
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     headers: {
       Accept: 'application/sparql-results+json',
       'User-Agent': 'rc-omnichannel-bridge/1.0',

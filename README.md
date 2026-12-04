@@ -236,7 +236,7 @@ default API limit is 10 calls per minute, so raise it first (Administration → 
 | `TELEGRAM_MAX_DOCUMENT_BYTES` | No | Document size limit, default 100 MB (the cloud Bot API stops at 20 MB) |
 | `TELEGRAM_MAX_MEDIA_BYTES` | No | Photo/video/voice size limit, default 20 MB (100 MB with a local Bot API server) |
 | `TELEGRAM_LOCAL_FILES_DIR` | No | Folder shared with a [local Bot API server](#files-above-20-mb-local-bot-api-server) |
-| `TELEGRAM_MAX_UPDATE_RETRIES` | No | Attempts per update before it is skipped, default `3` |
+| `TELEGRAM_MAX_UPDATE_RETRIES` | No | Attempts per update (polling or webhook) before it is skipped, default `3` |
 | `TELEGRAM_RENDER_MARKDOWN` | No | Default `true`; `false` sends agent messages as plain text |
 
 With polling off and no `TELEGRAM_WEBHOOK_SECRET`, the bridge logs a startup warning
@@ -317,6 +317,9 @@ guessing. Documents are matched by keywords, not by meaning.
 | `HTTP_TIMEOUT_MS` | `15000` | Timeout for normal HTTP requests |
 | `HTTP_UPLOAD_TIMEOUT_MS` | `120000` | Timeout for media downloads and uploads |
 | `MAX_OUTBOUND_MEDIA_BYTES` | 50 MB | Largest Rocket.Chat file the bridge downloads to forward |
+| `ROCKETCHAT_MAX_MESSAGE_RETRIES` | `3` | Minimum attempts before an agent message is given up |
+| `ROCKETCHAT_RETRY_BASE_MS` | `5000` | First pause between attempts; doubles up to 60 s |
+| `ROCKETCHAT_RETRY_WINDOW_MS` | `600000` | Minimum time to keep trying |
 | `CONVERSATION_CLOSED_NOTICE` | `true` | Tell the customer when an agent ends the chat |
 | `CONVERSATION_CLOSED_MESSAGE` | see `src/constants/messages.js` | Custom text for that notice |
 | `MAPPING_STORE` | `json` (`sqlite` in Docker Compose) | How the visitor/room mapping is stored |
@@ -590,6 +593,15 @@ Telegram always goes to the agent; with the AI on, readable documents are indexe
 
 ## Logging, retries and stored data
 
+- A failing agent message is retried with growing pauses (5 s up to 60 s) and given up
+  only after `ROCKETCHAT_MAX_MESSAGE_RETRIES` attempts spread over at least
+  `ROCKETCHAT_RETRY_WINDOW_MS` (10 minutes). Later messages wait, so order is kept. A
+  refusal that retrying cannot fix is reported to the agent at once. A long message
+  resumes from the part that failed; if only the rest of a long file caption fails,
+  the file is not sent again and the agent is told. If the customer moves to a new
+  room before a message could be sent, the agent is told there.
+- A visitor or room that Rocket.Chat no longer knows (reinstall, deleted contact) is
+  created again on the customer's next message.
 - HTTP requests share one timeout and retry policy. `GET` requests may retry network
   errors, timeouts, `429` and `5xx`. `POST` requests are not retried by default, so
   messages are never duplicated.
@@ -676,10 +688,17 @@ voice, MP3, GIF, stickers, large files, restarts and network loss.
   and locations are not forwarded, and archives cannot be sent to Messenger.
 - Zalo is tested against the mock only.
 - One bridge instance: the mapping and the queues are not shared between processes.
-- An agent message that keeps failing is dropped after 3 attempts, and polling reads
-  only the latest 20 messages of a room.
-- After switching to a new Rocket.Chat, delete the old mapping: saved visitors and
-  rooms do not exist there.
+- Retry state is kept in memory. After a restart the count starts again, a newly
+  pushed message may arrive before the waiting one, a long message may be sent again
+  from the start, and a message waiting in a room the customer has since left is
+  neither sent nor reported.
+- Polling reads the latest 100 messages of a room.
+- A Telegram update that keeps failing is skipped after
+  `TELEGRAM_MAX_UPDATE_RETRIES` attempts, with polling and with the webhook; the
+  customer has been asked to try again.
+- Telegram polling handles one update at a time, so a slow AI answer delays other
+  Telegram customers.
+- Documents uploaded for the AI are kept until you delete them.
 - The AI finds documents by keywords, not by meaning.
 
 ## Project layout
@@ -717,7 +736,7 @@ src/
     rocketchat.js             Livechat API client
     rcWebhook.js              Omnichannel webhook receiver, fallback polling pace
     pollScheduler.js          Fair polling across rooms, urgent rooms first
-  core/                     mapping, mappingStore, keyedQueue, rateLimiter, deliveryErrors,
+  core/                     mapping, mappingStore, deliveryRetries, keyedQueue, rateLimiter, deliveryErrors,
                             customerNames, metrics, textFormat
   lib/                      httpClient, logger, debugDump
   media/                    Download, classify and convert media

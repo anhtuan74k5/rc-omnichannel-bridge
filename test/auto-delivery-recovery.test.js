@@ -5,6 +5,9 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
+// Retry pauses are covered by delivery-retries.test.js.
+process.env.ROCKETCHAT_RETRY_BASE_MS = '0';
+process.env.ROCKETCHAT_RETRY_WINDOW_MS = '0';
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');

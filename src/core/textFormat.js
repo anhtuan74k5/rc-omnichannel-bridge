@@ -415,7 +415,16 @@ function splitByUtf16(text, maxUnits) {
   return chunks.filter(Boolean);
 }
 
+/**
+ * Quoting a message makes Rocket.Chat start the text with an empty link to it,
+ * `[ ](https://chat.example.com/...?msg=id)`. The customer cannot open it.
+ */
+function stripQuoteLinks(text) {
+  return String(text || '').replace(/^(?:\[ \]\([^)\s]*[?&]msg=[^)\s]*\)\s*)+/, '');
+}
+
 module.exports = {
+  stripQuoteLinks,
   rcMarkdownToPlainText,
   splitByUtf16,
   buildTelegramMessages,

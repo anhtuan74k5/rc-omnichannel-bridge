@@ -133,6 +133,41 @@ async function handleWebhook(body, onMessage, onDocument, onUnsupportedMessage, 
   }
 }
 
+const updatesInFlight = new Map();
+
+/**
+ * Webhook mode: Telegram redelivers an update it considers unanswered (slow or
+ * failed). A handled update is ignored; a copy arriving while the first is still
+ * running shares its outcome.
+ */
+function handleWebhookUpdate(body, ...handlers) {
+  const updateId = body && body.update_id;
+  if (updateId === undefined) return handleWebhook(body, ...handlers);
+  if (processedUpdateIds.has(updateId)) {
+    log.info('[telegram] Duplicate update ignored', { updateId });
+    return Promise.resolve();
+  }
+  if (!updatesInFlight.has(updateId)) {
+    const done = () => {
+      updateRetryCounts.delete(updateId);
+      rememberProcessedUpdate(updateId);
+    };
+    const run = handleWebhook(body, ...handlers)
+      .then(done, (err) => {
+        const retries = (updateRetryCounts.get(updateId) || 0) + 1;
+        updateRetryCounts.set(updateId, retries);
+        if (retries < ENV.telegramMaxUpdateRetries) throw err; // Telegram delivers it again
+        log.error('[telegram] Update exceeded retry limit; skipping update', {
+          updateId, attempts: retries, error: err.message,
+        });
+        done();
+      })
+      .finally(() => updatesInFlight.delete(updateId));
+    updatesInFlight.set(updateId, run);
+  }
+  return updatesInFlight.get(updateId);
+}
+
 async function pollUpdates(onMessage, onDocument, onUnsupportedMessage, onMedia) {
   if (!ENV.telegramBotToken) return;
   loadOffset();
@@ -255,8 +290,14 @@ async function sendMessage(chatId, text, options = {}) {
   const parts = buildTelegramMessages(text, { markdown: isMarkdownEnabled(options) });
 
   let lastData;
-  for (const part of parts) {
-    lastData = await sendTextPart(chatId, part);
+  // `skipParts`: parts an earlier attempt already delivered.
+  for (let i = options.skipParts || 0; i < parts.length; i += 1) {
+    try {
+      lastData = await sendTextPart(chatId, parts[i]);
+    } catch (error) {
+      error.partsSent = i;
+      throw error;
+    }
   }
 
   log.info('[telegram] Message sent', { chatId, type: 'text' });
@@ -308,8 +349,13 @@ async function sendMediaPart(method, field, chatId, descriptor, caption, options
     result = await sendTelegramMedia(method, field, chatId, descriptor, first.source);
   }
   log.info('[telegram] Media sent', { chatId, type: field });
-  for (const remainder of remainders) {
-    await sendTextPart(chatId, remainder);
+  try {
+    for (const remainder of remainders) {
+      await sendTextPart(chatId, remainder);
+    }
+  } catch (error) {
+    error.mediaDelivered = true; // sending the file again would duplicate it
+    throw error;
   }
   return result;
 }
@@ -318,7 +364,7 @@ async function sendPhoto(chatId, descriptor, caption, options) {
   try {
     return await sendMediaPart('sendPhoto', 'photo', chatId, descriptor, caption, options);
   } catch (error) {
-    if (error.status !== 400) throw error;
+    if (error.mediaDelivered || error.status !== 400) throw error;
     return sendMediaPart('sendDocument', 'document', chatId, descriptor, caption, options);
   }
 }
@@ -398,6 +444,7 @@ async function checkToken() {
 module.exports = {
   checkToken,
   handleWebhook,
+  handleWebhookUpdate,
   pollUpdates,
   sendAnimation,
   sendAudio,
