@@ -23,6 +23,7 @@ const DEFAULTS = Object.freeze({
   aiModel: 'gpt-4o-mini',
   aiResumeAfterMinutes: 30,
   aiTimeoutMs: 30000,
+  aiMaxTokens: 4096,
   timezone: 'Asia/Bangkok',
   documentChunkSize: 1200,
   documentChunkOverlap: 150,
@@ -181,6 +182,10 @@ const ENV = Object.freeze({
   aiBusinessContext: (process.env.AI_BUSINESS_CONTEXT || '').trim(),
   aiHandoffMessage: process.env.AI_HANDOFF_MESSAGE || '',
   aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS || DEFAULTS.aiTimeoutMs),
+  // Ask the provider for a JSON object (response_format); 'false' if it cannot.
+  get aiJsonMode() { return process.env.AI_JSON_MODE !== 'false'; },
+  // Longest answer the model may produce; 0 leaves the provider's default.
+  get aiMaxTokens() { return Math.max(0, Math.floor(numberOr(process.env.AI_MAX_TOKENS, DEFAULTS.aiMaxTokens))); },
   // After a handoff or an agent reply the AI stays silent in that room for this long.
   aiResumeAfterMs: Math.max(
     0,

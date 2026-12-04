@@ -13,6 +13,8 @@
  *   AI_API_KEY=sk-...
  *   AI_BASE_URL=https://api.openai.com/v1   (optional, default OpenAI)
  *   AI_MODEL=gpt-4o-mini                    (optional, default gpt-4o-mini)
+ *   AI_JSON_MODE=true|false                 (optional, default true)
+ *   AI_MAX_TOKENS=4096                      (optional, 0 = provider default)
  */
 
 const documents = require('./documents');
@@ -137,6 +139,45 @@ function getStaticReply(customerMessage) {
   return '';
 }
 
+function requestCompletion(messages, jsonMode) {
+  const body = { model: AI_MODEL, messages, temperature: 0.3 };
+  if (ENV.aiMaxTokens > 0) body.max_tokens = ENV.aiMaxTokens;
+  if (jsonMode) body.response_format = { type: 'json_object' };
+  // A slow model must not hold the conversation forever: on timeout the caller
+  // falls back to the human agent.
+  return fetchWithTimeout(`${AI_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${AI_API_KEY}`,
+    },
+    body: JSON.stringify(body),
+  }, { timeoutMs: ENV.aiTimeoutMs, retries: 0 });
+}
+
+function rejectsJsonMode(status, data) {
+  return status === 400 && JSON.stringify(data).includes('response_format');
+}
+
+/**
+ * Read the decision object from the model's text. Models sometimes wrap it in a
+ * code fence or add words around it. Returns null when there is none.
+ */
+function parseDecision(content) {
+  const text = String(content || '').trim();
+  const unfenced = text.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+  const outermost = text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1);
+  for (const candidate of [text, unfenced, outermost]) {
+    try {
+      const parsed = JSON.parse(candidate);
+      if (parsed && typeof parsed === 'object' && 'handled' in parsed) return parsed;
+    } catch {
+      // Try the next form.
+    }
+  }
+  return null;
+}
+
 /**
  * Ask the AI whether it can handle the message.
  * Returns { handled: boolean, reply?: string }.
@@ -204,39 +245,31 @@ async function askAI(customerMessage, context = {}) {
 
   // Log the size only: customer messages are personal data and stay out of logs.
   log.info('[ai] Asking AI to handle a message', { length: String(customerMessage).length });
-  // A slow model must not hold the conversation forever: on timeout the caller
-  // falls back to the human agent.
-  const res = await fetchWithTimeout(`${AI_BASE_URL}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${AI_API_KEY}`,
-    },
-    body: JSON.stringify({
-      model: AI_MODEL,
-      messages,
-      temperature: 0.3,
-    }),
-  }, { timeoutMs: ENV.aiTimeoutMs, retries: 0 });
-
-  const data = await res.json();
+  let res = await requestCompletion(messages, ENV.aiJsonMode);
+  let data = await res.json();
+  if (ENV.aiJsonMode && rejectsJsonMode(res.status, data)) {
+    log.warn('[ai] Provider rejected response_format, retrying without it');
+    res = await requestCompletion(messages, false);
+    data = await res.json();
+  }
   if (!res.ok) {
     throw new Error(ERRORS.ai.api(res.status, data));
   }
 
-  const content = data.choices && data.choices[0] && data.choices[0].message
-    ? data.choices[0].message.content
-    : '';
+  const choice = (data.choices && data.choices[0]) || {};
+  const content = String((choice.message && choice.message.content) || '');
+  // Lengths only: the answer may quote the customer or private documents.
+  if (choice.finish_reason === 'length') {
+    log.warn('[ai] AI response was cut off by the output limit', { length: content.length, limit: ENV.aiMaxTokens });
+  }
 
-  // Parse the JSON response from the AI.
-  try {
-    const parsed = JSON.parse(content);
-    console.log(`[ai] AI decision: handled=${parsed.handled}`);
-    return parsed;
-  } catch {
-    log.warn('[ai] Could not parse AI response, defaulting to handoff', { length: String(content).length });
+  const decision = parseDecision(content);
+  if (!decision) {
+    log.warn('[ai] Could not parse AI response, defaulting to handoff', { length: content.length });
     return { handled: false };
   }
+  console.log(`[ai] AI decision: handled=${Boolean(decision.handled)}`);
+  return decision;
 }
 
 module.exports = {
