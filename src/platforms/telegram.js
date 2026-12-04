@@ -234,10 +234,76 @@ function advanceOffset(updates) {
   saveOffset();
 }
 
+/** The updates of a batch as one list per customer, each in arrival order. */
+function groupByCustomer(updates) {
+  const chats = new Map();
+  for (const update of updates) {
+    const customer = customerOf(update);
+    if (!chats.has(customer)) chats.set(customer, []);
+    chats.get(customer).push(update);
+  }
+  return [...chats.values()];
+}
+
 /**
- * An update waiting for Rocket.Chat keeps the offset below it, so Telegram still
- * holds it after a restart. Other customers' updates behind it are handled; the
- * same customer's wait their turn.
+ * One customer's updates, one at a time. An update waiting for Rocket.Chat holds
+ * back the ones behind it; a failed one ends this customer's turn until the next poll.
+ */
+async function pollChat(chatUpdates, batch, handlers) {
+  let blocked = false; // an earlier update is waiting
+  for (const update of chatUpdates) {
+    const updateId = update.update_id;
+    if (processedUpdateIds.has(updateId) || updateId <= lastUpdateId) {
+      continue;
+    }
+
+    const job = jobFor(update);
+    if (blocked) {
+      inbound.onArrival(job, 'ratelimit', () => rateLimiter.check(job.customer));
+      continue;
+    }
+    if (inbound.delayFor(job) > 0) {
+      blocked = true;
+      continue;
+    }
+
+    try {
+      const waiting = await inbound.attempt(job, () => handleWebhook(update, ...handlers));
+      if (waiting) {
+        blocked = true;
+        continue;
+      }
+      finishUpdate(updateId);
+      advanceOffset(batch);
+    } catch (err) {
+      const retries = (updateRetryCounts.get(updateId) || 0) + 1;
+      updateRetryCounts.set(updateId, retries);
+      if (retries < ENV.telegramMaxUpdateRetries) {
+        log.warn('[telegram] Update handling failed; retaining offset for retry', {
+          updateId,
+          attempt: retries,
+          error: err.message,
+        });
+        return;
+      }
+
+      log.error('[telegram] Update exceeded retry limit; skipping update', {
+        updateId,
+        attempts: retries,
+        error: err.message,
+      });
+      finishUpdate(updateId);
+      advanceOffset(batch);
+      return;
+    }
+  }
+}
+
+/**
+ * Customers in a batch are served in parallel (TELEGRAM_POLL_CONCURRENCY at a
+ * time). The offset stays below the first update that is not handled, so Telegram
+ * still holds it after a restart; updates handled behind it are saved with the
+ * offset. Resolves when the whole batch has had its turn.
  */
 async function pollUpdates(onMessage, onDocument, onUnsupportedMessage, onMedia) {
   if (!ENV.telegramBotToken) return;
@@ -260,54 +326,12 @@ async function pollUpdates(onMessage, onDocument, onUnsupportedMessage, onMedia)
   }
 
   const updates = data.result || [];
-  const blocked = new Set(); // customers with a waiting update
-  for (const update of updates) {
-    const updateId = update.update_id;
-    if (processedUpdateIds.has(updateId) || updateId <= lastUpdateId) {
-      continue;
-    }
-
-    const job = jobFor(update);
-    if (blocked.has(job.customer)) {
-      inbound.onArrival(job, 'ratelimit', () => rateLimiter.check(job.customer));
-      continue;
-    }
-    if (inbound.delayFor(job) > 0) {
-      blocked.add(job.customer);
-      continue;
-    }
-
-    try {
-      const waiting = await inbound.attempt(job,
-        () => handleWebhook(update, onMessage, onDocument, onUnsupportedMessage, onMedia));
-      if (waiting) {
-        blocked.add(job.customer);
-        continue;
-      }
-      finishUpdate(updateId);
-      advanceOffset(updates);
-    } catch (err) {
-      const retries = (updateRetryCounts.get(updateId) || 0) + 1;
-      updateRetryCounts.set(updateId, retries);
-      if (retries < ENV.telegramMaxUpdateRetries) {
-        log.warn('[telegram] Update handling failed; retaining offset for retry', {
-          updateId,
-          attempt: retries,
-          error: err.message,
-        });
-        break;
-      }
-
-      log.error('[telegram] Update exceeded retry limit; skipping update', {
-        updateId,
-        attempts: retries,
-        error: err.message,
-      });
-      finishUpdate(updateId);
-      advanceOffset(updates);
-      break;
-    }
-  }
+  const chats = groupByCustomer(updates);
+  const handlers = [onMessage, onDocument, onUnsupportedMessage, onMedia];
+  const worker = async () => {
+    while (chats.length > 0) await pollChat(chats.shift(), updates, handlers);
+  };
+  await Promise.all(Array.from({ length: Math.min(ENV.telegramPollConcurrency, chats.length) }, worker));
 }
 
 function telegramApiError(status, data) {

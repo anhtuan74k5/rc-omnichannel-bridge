@@ -22,7 +22,21 @@ const mapping = require('../src/core/mapping');
 const rocketchat = require('../src/rocketchat/rocketchat');
 const { app, facebookQueue } = require('..');
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Stands in for a slow Rocket.Chat / AI: nothing finishes until the test opens it,
+ * so "before the work is done" needs no clock. Opened after the test in any case.
+ */
+function gate(t) {
+  let open;
+  const closed = new Promise((resolve) => { open = resolve; });
+  t.after(open);
+  return { closed, open };
+}
+
+/** Fails instead of hanging if the webhook ever waits for the gated work. */
+const post = (url, payload) => fetch(url, {
+  method: 'POST', headers: payload.headers, body: payload.body, signal: AbortSignal.timeout(10000),
+});
 
 function signed(payload) {
   const body = JSON.stringify(payload);
@@ -52,10 +66,11 @@ test('webhook is acknowledged before slow processing finishes; order and dedupe 
   t.after(() => Object.assign(rocketchat, original));
 
   const delivered = [];
+  const rc = gate(t);
   rocketchat.getOrCreateVisitor = async (id) => `visitor_${id}`;
   rocketchat.getOrCreateRoom = async () => 'room-1';
   rocketchat.sendMessageToRocketChat = async (token, roomId, text) => {
-    await delay(300); // slow Rocket.Chat / AI
+    await rc.closed;
     delivered.push(text);
     return { success: true };
   };
@@ -67,20 +82,16 @@ test('webhook is acknowledged before slow processing finishes; order and dedupe 
     entry: [{ messaging: [message('u-1', 'mid-1', 'first'), message('u-1', 'mid-2', 'second')] }],
   });
 
-  const started = Date.now();
-  const res = await fetch(url, { method: 'POST', headers: payload.headers, body: payload.body });
-  const ackMs = Date.now() - started;
+  const res = await post(url, payload);
   assert.equal(res.status, 200);
-  // The invariant is "200 before the work is done" (checked by delivered.length below);
-  // the time bound is only a sanity check and is loose so a loaded CI/PC does not flake.
-  assert.ok(ackMs < 550, `acknowledged in ${ackMs} ms; should not wait for the 600 ms of work`);
   assert.equal(delivered.length, 0, 'work must still be pending when the 200 is returned');
 
+  rc.open();
   assert.equal(await facebookQueue.idle(5000), true);
   assert.deepEqual(delivered, ['first', 'second'], 'messages keep arrival order');
 
   // Meta redelivers the same webhook (it did not see a fast answer): no duplicates.
-  const retry = await fetch(url, { method: 'POST', headers: payload.headers, body: payload.body });
+  const retry = await post(url, payload);
   assert.equal(retry.status, 200);
   assert.equal(await facebookQueue.idle(5000), true);
   assert.deepEqual(delivered, ['first', 'second'], 'redelivery must be ignored');
@@ -96,8 +107,9 @@ test('a redelivery that arrives while the first copy is still processing is igno
   rocketchat.getOrCreateRoom = async () => 'room-2';
 
   const delivered = [];
+  const rc = gate(t);
   rocketchat.sendMessageToRocketChat = async (token, roomId, text) => {
-    await delay(300);
+    await rc.closed;
     delivered.push(text);
     return { success: true };
   };
@@ -106,19 +118,25 @@ test('a redelivery that arrives while the first copy is still processing is igno
   const url = await startServer(t);
   const payload = signed({ object: 'page', entry: [{ messaging: [message('u-2', 'mid-9', 'once')] }] });
 
-  await fetch(url, { method: 'POST', headers: payload.headers, body: payload.body });
-  await delay(50); // first copy is mid-flight
-  await fetch(url, { method: 'POST', headers: payload.headers, body: payload.body });
+  await post(url, payload);
+  await post(url, payload); // the first copy cannot have finished
+  rc.open();
 
   assert.equal(await facebookQueue.idle(5000), true);
   assert.deepEqual(delivered, ['once']);
 });
 
 test('different customers are processed in parallel', async (t) => {
+  const rc = gate(t);
+  let waiting = 0;
+  let allWaiting;
+  const together = new Promise((resolve) => { allWaiting = resolve; });
   rocketchat.getOrCreateVisitor = async (id) => `visitor_${id}`;
   rocketchat.getOrCreateRoom = async () => 'room-3';
   rocketchat.sendMessageToRocketChat = async () => {
-    await delay(300);
+    waiting += 1;
+    if (waiting === 3) allWaiting();
+    await rc.closed;
     return { success: true };
   };
 
@@ -129,9 +147,12 @@ test('different customers are processed in parallel', async (t) => {
     entry: [{ messaging: [message('p-1', 'mid-p1', 'a'), message('p-2', 'mid-p2', 'b'), message('p-3', 'mid-p3', 'c')] }],
   });
 
-  const started = Date.now();
-  await fetch(url, { method: 'POST', headers: payload.headers, body: payload.body });
+  await post(url, payload);
+  // Only reachable if no customer waits for another one: none of the three can finish yet.
+  const limit = AbortSignal.timeout(10000);
+  await Promise.race([together, new Promise((resolve, reject) => {
+    limit.addEventListener('abort', () => reject(new Error(`only ${waiting} of 3 customers started`)));
+  })]);
+  rc.open();
   assert.equal(await facebookQueue.idle(5000), true);
-  const total = Date.now() - started;
-  assert.ok(total < 800, `three 300 ms jobs for three customers took ${total} ms; expected ~300 ms`);
 });

@@ -230,6 +230,7 @@ default API limit is 10 calls per minute, so raise it first (Administration → 
 | `TELEGRAM_BOT_TOKEN` | For Telegram | Token from BotFather |
 | `TELEGRAM_POLLING` | No | `true` to receive updates with `getUpdates` |
 | `TELEGRAM_POLL_INTERVAL_MS` | No | Polling interval, default `2000` |
+| `TELEGRAM_POLL_CONCURRENCY` | No | Customers of one polled batch handled at the same time, default `4`; `1` = one at a time |
 | `TELEGRAM_WEBHOOK_SECRET` | Recommended for webhooks | Secret checked on every webhook request |
 | `TELEGRAM_WEBHOOK_URL` | For the helper | Public URL of `/webhook/telegram` |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | No | Comma-separated chat ids; empty allows every chat |
@@ -373,6 +374,11 @@ The bridge calls `getUpdates` on a timer. A failed update is retried up to
 `TELEGRAM_MAX_UPDATE_RETRIES` times (waiting for an unavailable Rocket.Chat does not
 count). The last handled `update_id` is saved next to `mapping.json` (`*.tgoffset`,
 tied to the bot token), so a restart does not process the last message again. While polling is on, `POST /webhook/telegram` answers `404`.
+
+The customers in one `getUpdates` batch are handled in parallel, at most
+`TELEGRAM_POLL_CONCURRENCY` at a time; one customer's messages stay strictly in order.
+A message that fails or waits for Rocket.Chat holds back only that customer. Each
+parallel file transfer is held in memory, so lower the value on a small server.
 
 ### Webhook
 
@@ -723,8 +729,8 @@ voice, MP3, GIF, stickers, large files, restarts and network loss.
 - A Telegram update that keeps failing for another reason than an unavailable
   Rocket.Chat is skipped after `TELEGRAM_MAX_UPDATE_RETRIES` attempts, with polling and
   with the webhook.
-- Telegram polling handles one update at a time, so a slow AI answer delays other
-  Telegram customers.
+- Telegram polling fetches the next batch only when the current one is finished, so a
+  slow AI answer or file still delays messages that arrive after it was fetched.
 - Documents uploaded for the AI are kept until you delete them.
 - The AI finds documents by keywords, not by meaning.
 
