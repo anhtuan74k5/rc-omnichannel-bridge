@@ -6,12 +6,21 @@ const rocketchat = require('../rocketchat/rocketchat');
 const telegram = require('../platforms/telegram');
 const documents = require('../knowledge/documents');
 const ai = require('../knowledge/ai');
+const mapping = require('../core/mapping');
+const inbound = require('../core/inboundRetries');
 const { CHANNELS, ENV, FILES, MIME_TYPES } = require('../constants/config');
 const { MESSAGES } = require('../constants/messages');
 const { downloadTelegramFile, isTelegramFileTooLarge } = require('../media/telegramFiles');
 const { ensureRocketChatRoom } = require('./rocketchatRoom');
-const { forwardToRocketChat } = require('./forwardToRocketChat');
+const { forwardToRocketChat, isAiPaused } = require('./forwardToRocketChat');
 const { relayMediaToRocketChat } = require('./mediaPipeline');
+
+/** False while an agent owns the chat or the AI recently failed for this customer. */
+function isAiAvailable(chatId) {
+  const entry = mapping.findByPlatformUser(CHANNELS.telegram, chatId);
+  const outageAt = Number(entry && entry.aiOutageNoticeAt) || 0;
+  return !isAiPaused(entry) && !(outageAt && Date.now() - outageAt < ENV.aiResumeAfterMs);
+}
 
 /** Lets the AI answer questions about a readable document. Never blocks delivery. */
 async function indexDocumentForAi(chatId, file) {
@@ -29,7 +38,8 @@ async function indexDocumentForAi(chatId, file) {
     return;
   }
   try {
-    await telegram.sendMessage(chatId, MESSAGES.telegram.documentUploaded(result.filename, result.document.chunks));
+    const confirm = isAiAvailable(chatId) ? MESSAGES.telegram.documentUploaded : MESSAGES.telegram.documentReceived;
+    await telegram.sendMessage(chatId, confirm(result.filename));
   } catch (err) {
     console.error(`[telegram] Failed to confirm the document to chat ${chatId}:`, err.message);
   }
@@ -58,7 +68,7 @@ async function handleTelegramDocument(chatId, document, caption) {
     notices: { tooLarge: MESSAGES.telegram.mediaTooLarge, failed: MESSAGES.telegram.mediaUploadFailed },
     statusMessage: (name, reason) => MESSAGES.telegram.mediaUploadStatus('document', name, reason),
     afterUpload: async () => {
-      await indexDocumentForAi(chatId, file);
+      await inbound.once('index', () => indexDocumentForAi(chatId, file));
       if (caption && caption.trim()) {
         // The file already counted against the rate limit.
         await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim(), { skipRateLimit: true });
@@ -68,6 +78,7 @@ async function handleTelegramDocument(chatId, document, caption) {
 }
 
 async function handleUnsupportedTelegramMessage(chatId, messageType, caption) {
+  const logFailure = (err) => console.error(`[telegram] Failed to log ${messageType} message from chat ${chatId}:`, err.message);
   try {
     const { visitorToken, roomId } = await ensureRocketChatRoom(CHANNELS.telegram, chatId, `TG ${chatId}`);
     const captionText = MESSAGES.bridge.telegramUnsupportedCaption(caption);
@@ -76,14 +87,17 @@ async function handleUnsupportedTelegramMessage(chatId, messageType, caption) {
       roomId,
       MESSAGES.bridge.telegramUnsupportedRoomMessage(messageType, captionText)
     );
-    await telegram.sendMessage(
-      chatId,
-      MESSAGES.telegram.unsupportedMessage
-    );
   } catch (err) {
-    console.error(`[telegram] Failed to log ${messageType} message from chat ${chatId}:`, err.message);
+    // Only Rocket.Chat failures wait; a failed reply must not post the line again.
+    await inbound.keepForRetry(err, () => telegram.sendMessage(chatId, MESSAGES.routing.delayed));
+    logFailure(err);
+    return;
   }
-
+  try {
+    await telegram.sendMessage(chatId, MESSAGES.telegram.unsupportedMessage);
+  } catch (err) {
+    logFailure(err);
+  }
 }
 
 function selectTelegramPhoto(photo) {

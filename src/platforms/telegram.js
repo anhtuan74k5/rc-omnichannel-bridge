@@ -13,11 +13,13 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const { rememberTelegramName } = require('../core/customerNames');
+const inbound = require('../core/inboundRetries');
 const { API, ENV, FILES, HEADERS, MIME_TYPES, TELEGRAM_MESSAGE_TYPES } = require('../constants/config');
 const { ERRORS } = require('../constants/errors');
 const { dumpTelegramUpdate } = require('../lib/debugDump');
 const { fetchWithTimeout } = require('../lib/httpClient');
 const { log } = require('../lib/logger');
+const { rateLimiter } = require('../runtime');
 const { buildTelegramMessages, telegramToRcText } = require('../core/textFormat');
 let lastUpdateId = 0;
 let offsetLoaded = false;
@@ -38,10 +40,11 @@ function loadOffset() {
   if (offsetLoaded) return;
   offsetLoaded = true;
   try {
-    const [fingerprint, id] = fs.readFileSync(offsetFile(), 'utf8').trim().split(':');
+    const [fingerprint, id, ahead] = fs.readFileSync(offsetFile(), 'utf8').trim().split(':');
     const value = Number(id);
-    if (fingerprint === tokenFingerprint() && Number.isFinite(value) && value > lastUpdateId) {
+    if (fingerprint === tokenFingerprint() && Number.isFinite(value) && value >= lastUpdateId) {
       lastUpdateId = value;
+      String(ahead || '').split(',').map(Number).filter((item) => item > value).forEach(rememberProcessedUpdate);
     }
   } catch {
     // no saved offset yet
@@ -49,8 +52,10 @@ function loadOffset() {
 }
 
 function saveOffset() {
+  // Updates handled behind a waiting one: Telegram delivers them again after a restart.
+  const ahead = [...processedUpdateIds].filter((id) => id > lastUpdateId);
   try {
-    fs.writeFileSync(offsetFile(), `${tokenFingerprint()}:${lastUpdateId}`);
+    fs.writeFileSync(offsetFile(), `${tokenFingerprint()}:${lastUpdateId}${ahead.length ? `:${ahead.join(',')}` : ''}`);
   } catch (err) {
     log.warn('[telegram] Could not save the update offset', { error: err.message });
   }
@@ -134,6 +139,55 @@ async function handleWebhook(body, onMessage, onDocument, onUnsupportedMessage, 
 }
 
 const updatesInFlight = new Map();
+// Updates that may have to wait for Rocket.Chat: update_id -> retry job.
+const updateJobs = new Map();
+
+const customerOf = (update) => {
+  const message = update.message || update.edited_message;
+  const chatId = message && message.chat && message.chat.id;
+  return chatId ? `telegram:${chatId}` : `telegram:update-${update.update_id}`;
+};
+
+function jobFor(update) {
+  if (!updateJobs.has(update.update_id)) {
+    updateJobs.set(update.update_id, inbound.createJob(customerOf(update), `update-${update.update_id}`));
+  }
+  return updateJobs.get(update.update_id);
+}
+
+function finishUpdate(updateId) {
+  updateRetryCounts.delete(updateId);
+  updateJobs.delete(updateId);
+  rememberProcessedUpdate(updateId);
+}
+
+// Webhook mode: customer -> the update Telegram has to deliver again first.
+const heldChats = new Map();
+const chatTails = new Map();
+
+/** One update of a customer at a time, and none overtakes a waiting one. */
+function runInChatOrder(update, handlers) {
+  const customer = customerOf(update);
+  const run = (chatTails.get(customer) || Promise.resolve()).catch(() => {}).then(async () => {
+    const held = heldChats.get(customer);
+    // Forgotten if Telegram never delivered the waiting update again.
+    if (held && held.updateId < update.update_id
+      && Date.now() - held.at < ENV.rocketChatRetryWindowMs + 60000) {
+      throw new inbound.RetryLaterError();
+    }
+    const waiting = await inbound.attempt(jobFor(update), () => handleWebhook(update, ...handlers));
+    if (waiting) {
+      heldChats.set(customer, { updateId: update.update_id, at: Date.now() });
+      throw new inbound.RetryLaterError();
+    }
+    if (held && held.updateId === update.update_id) heldChats.delete(customer);
+  });
+  chatTails.set(customer, run);
+  run.catch(() => {}).finally(() => {
+    if (chatTails.get(customer) === run) chatTails.delete(customer);
+  });
+  return run;
+}
 
 /**
  * Webhook mode: Telegram redelivers an update it considers unanswered (slow or
@@ -149,11 +203,13 @@ function handleWebhookUpdate(body, ...handlers) {
   }
   if (!updatesInFlight.has(updateId)) {
     const done = () => {
-      updateRetryCounts.delete(updateId);
-      rememberProcessedUpdate(updateId);
+      heldChats.delete(customerOf(body));
+      finishUpdate(updateId);
     };
-    const run = handleWebhook(body, ...handlers)
-      .then(done, (err) => {
+    const run = runInChatOrder(body, handlers)
+      .then(() => finishUpdate(updateId), (err) => {
+        // Waiting for Rocket.Chat has its own limit (the retry window).
+        if (err instanceof inbound.RetryLaterError) throw err;
         const retries = (updateRetryCounts.get(updateId) || 0) + 1;
         updateRetryCounts.set(updateId, retries);
         if (retries < ENV.telegramMaxUpdateRetries) throw err; // Telegram delivers it again
@@ -168,6 +224,21 @@ function handleWebhookUpdate(body, ...handlers) {
   return updatesInFlight.get(updateId);
 }
 
+/** Move the offset up to the first update that is not handled yet. */
+function advanceOffset(updates) {
+  for (const { update_id: updateId } of updates) {
+    if (updateId <= lastUpdateId) continue;
+    if (!processedUpdateIds.has(updateId)) break;
+    lastUpdateId = updateId;
+  }
+  saveOffset();
+}
+
+/**
+ * An update waiting for Rocket.Chat keeps the offset below it, so Telegram still
+ * holds it after a restart. Other customers' updates behind it are handled; the
+ * same customer's wait their turn.
+ */
 async function pollUpdates(onMessage, onDocument, onUnsupportedMessage, onMedia) {
   if (!ENV.telegramBotToken) return;
   loadOffset();
@@ -188,18 +259,33 @@ async function pollUpdates(onMessage, onDocument, onUnsupportedMessage, onMedia)
     throw new Error(ERRORS.telegram.updateFailed(res.status, data));
   }
 
-  for (const update of data.result || []) {
+  const updates = data.result || [];
+  const blocked = new Set(); // customers with a waiting update
+  for (const update of updates) {
     const updateId = update.update_id;
     if (processedUpdateIds.has(updateId) || updateId <= lastUpdateId) {
       continue;
     }
 
+    const job = jobFor(update);
+    if (blocked.has(job.customer)) {
+      inbound.onArrival(job, 'ratelimit', () => rateLimiter.check(job.customer));
+      continue;
+    }
+    if (inbound.delayFor(job) > 0) {
+      blocked.add(job.customer);
+      continue;
+    }
+
     try {
-      await handleWebhook(update, onMessage, onDocument, onUnsupportedMessage, onMedia);
-      rememberProcessedUpdate(updateId);
-      updateRetryCounts.delete(updateId);
-      lastUpdateId = updateId;
-      saveOffset();
+      const waiting = await inbound.attempt(job,
+        () => handleWebhook(update, onMessage, onDocument, onUnsupportedMessage, onMedia));
+      if (waiting) {
+        blocked.add(job.customer);
+        continue;
+      }
+      finishUpdate(updateId);
+      advanceOffset(updates);
     } catch (err) {
       const retries = (updateRetryCounts.get(updateId) || 0) + 1;
       updateRetryCounts.set(updateId, retries);
@@ -217,10 +303,8 @@ async function pollUpdates(onMessage, onDocument, onUnsupportedMessage, onMedia)
         attempts: retries,
         error: err.message,
       });
-      rememberProcessedUpdate(updateId);
-      updateRetryCounts.delete(updateId);
-      lastUpdateId = updateId;
-      saveOffset();
+      finishUpdate(updateId);
+      advanceOffset(updates);
       break;
     }
   }

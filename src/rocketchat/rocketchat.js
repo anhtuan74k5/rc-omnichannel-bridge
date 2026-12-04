@@ -121,9 +121,12 @@ async function loginAgent() {
     }),
   }, { retries: 0 });
 
-  const body = await res.json();
-  if (!res.ok || !body.data || !body.data.authToken) {
-    throw new Error(ERRORS.rocketchat.loginFailed(res.status, body));
+  // A starting or unreachable server may answer with an HTML error page.
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body || !body.data || !body.data.authToken) {
+    const error = new Error(ERRORS.rocketchat.loginFailed(res.status, body));
+    error.status = res.status;
+    throw error;
   }
 
   agentSession = {

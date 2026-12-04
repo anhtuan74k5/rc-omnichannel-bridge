@@ -119,8 +119,9 @@ or
       `Live lookup result. Use this for the answer and mention the source briefly if useful:\n${context}`,
   },
   telegram: {
-    documentUploaded: (filename, chunks) =>
-      `Document "${filename}" was uploaded (${chunks} chunk(s)). You can now ask questions about it.`,
+    documentUploaded: (filename) =>
+      `Đã nhận tài liệu "${filename}". Bạn có thể đặt câu hỏi về nội dung tài liệu này.`,
+    documentReceived: (filename) => `Đã nhận tài liệu "${filename}".`,
     unsupportedMessage: 'I cannot pass on this kind of content yet. A support agent can see a notice about it in the system.',
     mediaDeliveryFailed: 'Sorry, I could not deliver one of the support files right now. Please try again later.',
     mediaTooLarge: 'This file is too large. Please send a smaller file.',
@@ -163,6 +164,7 @@ or
   },
   routing: {
     rateLimited: "You are sending messages too quickly. Please slow down; some messages were skipped.",
+    delayed: 'Hệ thống hỗ trợ đang tạm gián đoạn. Tin nhắn của bạn sẽ được chuyển đến nhân viên khi hệ thống hoạt động trở lại.',
     failed: "I received your message, but the support system is currently unavailable. Please try again in a few minutes.",
   },
 };

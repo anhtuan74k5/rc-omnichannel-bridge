@@ -8,6 +8,7 @@ const rocketchat = require('../rocketchat/rocketchat');
 const { ensureRocketChatRoom } = require('./rocketchatRoom');
 const { rateLimiter } = require('../runtime');
 const { MESSAGES } = require('../constants/messages');
+const inbound = require('../core/inboundRetries');
 
 /**
  * @param {object} o
@@ -27,7 +28,8 @@ const { MESSAGES } = require('../constants/messages');
  */
 async function relayMediaToRocketChat(o) {
   // Files count against the same per-customer limit as text.
-  const limit = rateLimiter.check(`${o.platform}:${o.userId}`);
+  const customer = `${o.platform}:${o.userId}`;
+  const limit = await inbound.once('ratelimit', () => rateLimiter.check(customer));
   if (!limit.allowed) {
     console.warn(`[ratelimit] Dropping ${o.type} ${o.origin}.`);
     if (limit.notify) {
@@ -41,17 +43,28 @@ async function relayMediaToRocketChat(o) {
   }
 
   let filename = o.filename;
+  let gaveUp = false;
   try {
-    const downloaded = await o.download();
-    filename = downloaded.filename || filename;
-    const { visitorToken, roomId } = await ensureRocketChatRoom(o.platform, o.userId, o.roomName);
-    await rocketchat.uploadLivechatFile(visitorToken, roomId, {
-      filename,
-      buffer: downloaded.buffer,
-      mimeType: downloaded.mimeType,
+    // A retry of the caption must not upload the file again.
+    await inbound.once('upload', async () => {
+      const downloaded = await o.download();
+      filename = downloaded.filename || filename;
+      try {
+        const { visitorToken, roomId } = await ensureRocketChatRoom(o.platform, o.userId, o.roomName);
+        await rocketchat.uploadLivechatFile(visitorToken, roomId, {
+          filename,
+          buffer: downloaded.buffer,
+          mimeType: downloaded.mimeType,
+        });
+      } catch (err) {
+        // Only Rocket.Chat failures wait; the file is downloaded again then.
+        ({ gaveUp } = await inbound.keepForRetry(err, () => o.sendNotice(MESSAGES.routing.delayed)));
+        throw err;
+      }
     });
     if (o.afterUpload) await o.afterUpload();
   } catch (err) {
+    if (err instanceof inbound.RetryLaterError) throw err;
     console.error(`[${o.platform}] Failed to handle ${o.type} ${o.origin}:`, err.message);
     const tooLarge = o.isTooLarge(err);
     try {
@@ -65,7 +78,8 @@ async function relayMediaToRocketChat(o) {
     } catch (roomErr) {
       console.error(`[rocketchat] Failed to log ${o.type} upload error:`, roomErr.message);
     }
-    if (o.rethrow && !tooLarge) throw err;
+    // After giving up the message is dropped, not handed back for more attempts.
+    if (o.rethrow && !tooLarge && !gaveUp) throw err;
   }
 }
 
