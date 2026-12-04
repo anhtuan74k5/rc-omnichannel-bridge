@@ -23,7 +23,7 @@ const mappingFile = tmp('mapping.json');
 const mock = createMock();
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let mapping; let rocketchat; let facebook; let telegram; let indexModule; let MESSAGES;
+let mapping; let rocketchat; let facebook; let indexModule; let MESSAGES;
 let aiServer; let appPort;
 const ai = { mode: 'decline', calls: 0 };
 const room = [];
@@ -91,7 +91,6 @@ test.before(async () => {
   mapping = require('../src/core/mapping');
   rocketchat = require('../src/rocketchat/rocketchat');
   facebook = require('../src/platforms/facebook');
-  telegram = require('../src/platforms/telegram');
   ({ MESSAGES } = require('../src/constants/messages'));
   indexModule = require('..');
   mapping.load();

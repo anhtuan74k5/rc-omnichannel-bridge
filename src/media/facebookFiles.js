@@ -54,7 +54,7 @@ function sniffExtension(buffer) {
 }
 
 function filenameFromUrl(value, mimeType, fallbackBase, buffer) {
-  let name = '';
+  let name;
   try {
     name = decodeURIComponent(new URL(value).pathname.split('/').pop() || '');
   } catch {

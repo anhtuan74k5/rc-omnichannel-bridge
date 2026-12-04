@@ -74,7 +74,7 @@ async function rcFetch(path, options = {}, retried = false) {
     return rcFetch(path, options, true);
   }
 
-  let body = null;
+  let body;
   const text = await res.text();
   try {
     body = text ? JSON.parse(text) : null;
@@ -388,7 +388,7 @@ async function postLivechatFile(visitorToken, roomId, { filename, buffer, mimeTy
     body: form,
   }, { timeoutMs: ENV.httpUploadTimeoutMs, retries: 0 });
 
-  let body = null;
+  let body;
   const text = await res.text();
   try {
     body = text ? JSON.parse(text) : null;
