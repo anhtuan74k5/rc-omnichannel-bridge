@@ -1,9 +1,7 @@
 const express = require('express');
 const zalo = require('../platforms/zalo');
 const { CHANNELS, ENV } = require('../constants/config');
-const { forwardToRocketChat } = require('../inbound/forwardToRocketChat');
-const { enqueueInboundTask } = require('../inbound/queue');
-const { handleZaloAttachment } = require('../inbound/zalo');
+const { enqueueText, enqueueAttachment } = require('../inbound/webhookMessages');
 
 const router = express.Router();
 
@@ -16,12 +14,10 @@ router.post('/webhook/zalo', (req, res) => {
   // Acknowledge at once; the work continues in the per-customer queue.
   res.sendStatus(200);
 
-  const enqueue = (userId, meta, task) => enqueueInboundTask(CHANNELS.zalo, userId, meta && meta.key, task);
   zalo.handleWebhook(
     req.body,
-    (userId, text, meta) => enqueue(userId, meta, () =>
-      forwardToRocketChat(CHANNELS.zalo, userId, `Zalo ${userId}`, text)),
-    (userId, attachment, meta) => enqueue(userId, meta, () => handleZaloAttachment(userId, attachment))
+    (userId, text, meta) => enqueueText(CHANNELS.zalo, userId, meta, text),
+    (userId, attachment, meta) => enqueueAttachment(CHANNELS.zalo, userId, meta, attachment)
   ).catch((err) => console.error('[zalo] Error handling webhook:', err.message));
 });
 

@@ -1,8 +1,7 @@
 const express = require('express');
 const facebook = require('../platforms/facebook');
 const { CHANNELS, ENV } = require('../constants/config');
-const { forwardToRocketChat } = require('../inbound/forwardToRocketChat');
-const { handleFacebookAttachment, enqueueFacebookTask } = require('../inbound/facebook');
+const { enqueueText, enqueueAttachment } = require('../inbound/webhookMessages');
 
 const router = express.Router();
 
@@ -23,10 +22,8 @@ router.post('/webhook/facebook', (req, res) => {
 
   facebook.handleWebhook(
     req.body,
-    (psid, text, meta) => enqueueFacebookTask(psid, meta && meta.key, () =>
-      forwardToRocketChat(CHANNELS.facebook, psid, `FB ${psid}`, text)),
-    (psid, attachment, meta) => enqueueFacebookTask(psid, meta && meta.key, () =>
-      handleFacebookAttachment(psid, attachment))
+    (psid, text, meta) => enqueueText(CHANNELS.facebook, psid, meta, text),
+    (psid, attachment, meta) => enqueueAttachment(CHANNELS.facebook, psid, meta, attachment)
   ).catch((err) => console.error('[facebook] Error handling webhook:', err.message));
 });
 

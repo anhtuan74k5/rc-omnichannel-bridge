@@ -202,8 +202,8 @@ Chỉ làm khi đã tập trước và đo được thời gian Rocket.Chat kh�
 - **Khán giả thấy (C, tải lại trang khi Rocket.Chat lên):** `Tin 1`, `Tin 2`, `Tin 3` vào
   phòng **đúng thứ tự**, trễ tối đa khoảng 1 phút sau khi Rocket.Chat sẵn sàng.
 - **Nói:** bridge giữ tin và thử lại với khoảng cách tăng dần, tối thiểu trong 10 phút;
-  với Telegram polling, offset không vượt qua tin đang chờ. Giới hạn: tin Messenger đang
-  chờ nằm trong bộ nhớ, mất nếu bridge khởi động lại.
+  với Telegram polling, offset không vượt qua tin đang chờ. Tin Messenger đang chờ được
+  lưu lại, nên vẫn được gửi sau khi bridge khởi động lại (tối đa 50 tin mỗi khách).
 - **Dự phòng:** quá 3 phút chưa lên: chiếu video dự phòng đoạn này, để Rocket.Chat khởi
   động ở nền, chuyển sang kết luận.
 

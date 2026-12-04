@@ -623,7 +623,20 @@ Telegram always goes to the agent; with the AI on, readable documents are indexe
     `*.tgoffset` so they are not processed twice.
   - The Telegram webhook answers `500` until the message is delivered.
   - Messenger and Zalo webhooks are answered `200` at once; the message waits in the
-    customer's queue in memory.
+    customer's queue and is also saved until it has been handled (see below).
+- Waiting messages survive a restart. They are saved with the customer's mapping entry
+  (`mapping.json`, or the SQLite database), so there is nothing extra to set up:
+  - Agent messages: which message waits, its room, the attempt count and start time,
+    and how many text parts or which files already arrived. The order, the retry window
+    (time while the bridge was off counts) and the resume point carry on. The message
+    itself is read from Rocket.Chat again; its text is not saved.
+  - Messenger and Zalo customer messages: every message not yet handled, with its text
+    or the attachment's type, URL, name and coordinates (never the file), its dedupe
+    key and the steps already done, so an AI answer or a notice is not sent again. They
+    are queued again at startup, in order, before new webhooks, with a new retry window
+    and without counting against the rate limit. At most 50 per customer are saved;
+    beyond that the oldest is left out, with a log line (the running bridge still
+    delivers it). They are removed as soon as they are handled.
 - A visitor or room that Rocket.Chat no longer knows (reinstall, deleted contact) is
   created again on the customer's next message.
 - HTTP requests share one timeout and retry policy. `GET` requests may retry network
@@ -712,19 +725,20 @@ voice, MP3, GIF, stickers, large files, restarts and network loss.
   and locations are not forwarded, and archives cannot be sent to Messenger.
 - Zalo is tested against the mock only.
 - One bridge instance: the mapping and the queues are not shared between processes.
-- Messenger and Zalo messages waiting for Rocket.Chat are lost if the bridge
-  restarts (Telegram polling gets them again; only the 100 oldest unhandled updates
-  are visible to it while one waits).
+- While a Telegram message waits, polling sees only the 100 oldest unhandled updates.
+- Only the 50 newest unhandled Messenger or Zalo messages of a customer survive a
+  restart. An attachment is downloaded again from the saved platform URL, which can
+  expire; the customer and the agent are then told it failed.
+- If the bridge stops in the middle of sending something, that one step can be repeated
+  after the restart.
+- Saved messages are resumed only once the bridge has started: with username and
+  password login it exits while Rocket.Chat is unreachable (they stay saved).
 - If Rocket.Chat accepted a customer message or file but the answer was lost
   (timeout), the retry posts it a second time.
 - A waiting message that needs a new room (the old one was closed) is dropped with a
   notice if no agent is online when Rocket.Chat returns.
 - An unsupported-content line for the agent (location, sticker, link) also waits, but
   media downloads that fail on the platform side are not retried this way.
-- Retry state is kept in memory. After a restart the count starts again, a newly
-  pushed message may arrive before the waiting one, a long message may be sent again
-  from the start, and a message waiting in a room the customer has since left is
-  neither sent nor reported.
 - Polling reads the latest 100 messages of a room.
 - A Telegram update that keeps failing for another reason than an unavailable
   Rocket.Chat is skipped after `TELEGRAM_MAX_UPDATE_RETRIES` attempts, with polling and
@@ -754,6 +768,7 @@ src/
     telegram.js               Documents, media, unsupported types
     facebook.js, zalo.js      Attachments
     queue.js                  Per-customer queue and dedupe behind the webhooks
+    webhookMessages.js        Saved Messenger/Zalo messages, resumed at startup
     pollTelegram.js           Telegram polling loop
   outbound/                 Agent -> customer
     deliverAgentMessages.js   Delivery with retries and dedupe (polling and webhook)
@@ -769,7 +784,7 @@ src/
     rocketchat.js             Livechat API client
     rcWebhook.js              Omnichannel webhook receiver, fallback polling pace
     pollScheduler.js          Fair polling across rooms, urgent rooms first
-  core/                     mapping, mappingStore, deliveryRetries, inboundRetries, keyedQueue, rateLimiter, deliveryErrors,
+  core/                     mapping, mappingStore, agentWaiting, deliveryRetries, inboundRetries, keyedQueue, rateLimiter, deliveryErrors,
                             customerNames, metrics, textFormat
   lib/                      httpClient, logger, debugDump
   media/                    Download, classify and convert media

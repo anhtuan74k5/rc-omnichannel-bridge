@@ -13,6 +13,7 @@ const { app } = require('./app');
 const { facebookQueue, agentDeliveryQueue, rcWebhook } = require('./runtime');
 const { pollAgentMessages } = require('./outbound/pollAgentMessages');
 const { pollTelegramUpdates } = require('./inbound/pollTelegram');
+const { resumePendingInbound } = require('./inbound/webhookMessages');
 
 const PORT = ENV.port;
 const POLL_INTERVAL_MS = ENV.rocketChatPollIntervalMs;
@@ -43,6 +44,9 @@ async function start() {
     console.error('[startup] Check ROCKETCHAT_URL / credentials and try again.');
     process.exit(1);
   }
+
+  // Messages saved before the last stop go first, ahead of new webhooks.
+  resumePendingInbound();
 
   // Start the polling loop.
   setInterval(pollAgentMessages, POLL_INTERVAL_MS);
@@ -85,7 +89,7 @@ async function start() {
     console.log(`[shutdown] ${signal} received; draining ${facebookQueue.size()} queued task(s).`);
     server.close();
     const drained = (await Promise.all([facebookQueue.idle(10000), agentDeliveryQueue.idle(10000)])).every(Boolean);
-    if (!drained) console.warn('[shutdown] Timed out; some queued tasks were dropped.');
+    if (!drained) console.warn('[shutdown] Timed out; waiting messages are saved and resume on the next start.');
     process.exit(0);
   };
   process.once('SIGINT', () => shutdown('SIGINT'));

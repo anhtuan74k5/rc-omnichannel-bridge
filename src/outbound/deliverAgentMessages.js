@@ -12,19 +12,17 @@ const { MESSAGES } = require('../constants/messages');
 const { dumpRocketChatMessage } = require('../lib/debugDump');
 const { downloadRocketChatFile, isPermanentDownloadError } = require('../media/rocketchatFiles');
 const { classifyDeliveryError } = require('../core/deliveryErrors');
-const { createDeliveryRetries } = require('../core/deliveryRetries');
+const { createAgentWaiting, hashText } = require('../core/agentWaiting');
 const { stripQuoteLinks } = require('../core/textFormat');
 const { agentDeliveryQueue } = require('../runtime');
 const { sendReplyToPlatform } = require('./sendReply');
 const { sendAttachmentToPlatform, mediaDeliveryFailedMessage } = require('./sendAttachment');
 const { alertCredentialsRejected, notifyDeliveryFailure } = require('./deliveryNotices');
 
-const retries = createDeliveryRetries();
+// Which message each customer waits on; saved, so a restart continues from there.
+const retries = createAgentWaiting();
 const MAX_PROCESSED_MESSAGE_IDS = 200;
 const MEDIA_PLATFORMS = new Set(['telegram', 'facebook', 'zalo']);
-const completedAttachmentKeys = new Map();
-// Long texts: how many parts already reached the customer, so a retry resumes.
-const textProgress = new Map(); // retryKey -> { text, sent }
 
 /**
  * `moveCursor`: only a polled batch of the current room may advance the polling
@@ -43,7 +41,8 @@ function markMessageProcessed(entry, messageId, timestamp, { moveCursor = true }
   });
 }
 
-const idOf = (msg) => msg._id || `${new Date(msg.ts).getTime()}:${msg.msg || ''}`;
+// The id is saved to disk, so a message without one is named by a hash of its text.
+const idOf = (msg) => msg._id || `${new Date(msg.ts).getTime()}:${hashText(msg.msg || '')}`;
 
 /**
  * Deliver agent messages (from polling or the Rocket.Chat webhook) to the
@@ -67,13 +66,18 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
       mapping.update(entry, { agentActiveAt: Date.now() });
     }
 
+    retries.resume(customer, entry);
     const mark = (messageId, ts) => markMessageProcessed(entry, messageId, ts, {
       moveCursor: complete && entry.roomId === batchRoomId,
     });
     // Only the message being waited for may end its own wait.
     const settle = (id) => {
       const state = retries.get(customer);
-      if (state && state.messageId === id) retries.clear(customer);
+      if (state && state.messageId === id) retries.clear(customer, entry);
+    };
+    const abandon = (id) => {
+      retries.clear(customer, entry);
+      retries.forgetProgress(entry, id);
     };
 
     const waiting = retries.get(customer);
@@ -81,14 +85,14 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
       if (waiting.roomId !== entry.roomId) {
         // The customer is in a new room; tell the agent there. Without a room yet, keep it.
         if (entry.roomId) {
-          retries.clear(customer);
+          abandon(waiting.messageId);
           await notifyDeliveryFailure(entry, 'tin nhắn của cuộc trò chuyện trước', 'phòng đã đổi trước khi gửi được');
         }
       } else if (batchRoomId === waiting.roomId) {
         // Sending a later message first would break the order. A poll requested
         // before the failure cannot say whether the message still exists.
         if (!complete || waiting.since >= fetchedAt) return { pending: true };
-        retries.clear(customer);
+        abandon(waiting.messageId);
         if (messages.oldestTs > waiting.ts) {
           await notifyDeliveryFailure(entry, 'tin nhắn', 'tin đã trôi khỏi 100 tin gần nhất');
         } // otherwise it was deleted in Rocket.Chat
@@ -113,7 +117,7 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
       }
       const retryKey = `${customer}:${id}`;
       const attachments = rocketchat.extractAttachments(msg);
-      const completed = completedAttachmentKeys.get(retryKey) || new Set();
+      const completed = retries.delivered(entry, id);
       const pendingAttachments = attachments.filter((attachment) => !completed.has(attachment.source));
 
       if (MEDIA_PLATFORMS.has(entry.platform)
@@ -130,6 +134,7 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
               size: downloaded.buffer.length,
             }, completed.size === 0 ? text : '');
             completed.add(attachment.source);
+            retries.saveDelivered(entry, id, completed);
             settle(id);
           } catch (err) {
             console.error(`[poll] Failed to forward attachment ${attachment.filename} to ${entry.platform}:`, err.message);
@@ -138,13 +143,14 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
             if (err.mediaDelivered) {
               // The file arrived; only the rest of a long caption did not.
               completed.add(attachment.source);
+              retries.saveDelivered(entry, id, completed);
               settle(id);
               await notifyDeliveryFailure(entry, `phần còn lại của chú thích file "${attachment.filename}"`, failure.reason);
               continue;
             }
             const downloadFailed = isPermanentDownloadError(err);
             const permanent = downloadFailed || failure.kind === 'permanent';
-            if (!permanent && !retries.fail(customer, {
+            if (!permanent && !retries.fail(customer, entry, {
               key: `${retryKey}:${attachment.source}`, messageId: id, roomId: batchRoomId, ts,
             }).giveUp) {
               attachmentFailed = true;
@@ -152,6 +158,7 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
             }
             // Given up: tell the agent and, once, the customer.
             completed.add(attachment.source);
+            retries.saveDelivered(entry, id, completed);
             settle(id);
             await notifyDeliveryFailure(
               entry,
@@ -166,12 +173,11 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
           }
         }
         if (attachmentFailed) {
-          completedAttachmentKeys.set(retryKey, completed);
           deliveryPending = true;
           break; // later messages wait for this one
         }
-        completedAttachmentKeys.delete(retryKey);
         mark(messageId, ts);
+        retries.forgetProgress(entry, id);
         continue;
       }
 
@@ -184,9 +190,8 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
         `[poll] New agent message in room ${entry.roomId} -> ${entry.platform}:${entry.platformUserId}`
       );
 
-      const progress = textProgress.get(retryKey);
-      // An edited message is sent again from the start.
-      const skipParts = progress && progress.text === text ? progress.sent : 0;
+      // Long texts resume from the failed part; an edited one is sent again in full.
+      const skipParts = retries.partsSent(entry, id, text);
       try {
         if (entry.platform === 'facebook') {
           // Messenger has no formatting or date entity: plain text, split at 2000.
@@ -197,22 +202,23 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
         } else if (entry.platform === 'zalo') {
           await zalo.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone, skipParts });
         }
-        textProgress.delete(retryKey);
         settle(id);
         mark(messageId, ts);
+        retries.forgetProgress(entry, id);
       } catch (err) {
         console.error(`[poll] Failed to forward message ${msg._id} to ${entry.platform}:`, err.message);
         const failure = classifyDeliveryError(entry.platform, err);
         if (failure.kind === 'auth') alertCredentialsRejected(entry.platform, failure.reason);
         // Retrying cannot fix a blocked customer or a closed 24 h window.
         const permanent = failure.kind === 'permanent';
-        const attempt = permanent ? null : retries.fail(customer, {
+        // Saved before the retry state: a restart in between must not resend parts.
+        if (!permanent && err.partsSent > 0) retries.savePartsSent(entry, id, text, err.partsSent);
+        const attempt = permanent ? null : retries.fail(customer, entry, {
           key: retryKey, messageId: id, roomId: batchRoomId, ts,
         });
-        if (!permanent && err.partsSent > 0) textProgress.set(retryKey, { text, sent: err.partsSent });
         if (permanent || attempt.giveUp) {
           console.error(`[poll] Giving up on message ${msg._id} (${failure.kind}) after ${attempt ? attempt.attempts : 1} attempt(s).`);
-          textProgress.delete(retryKey);
+          retries.forgetProgress(entry, id);
           settle(id);
           mark(messageId, ts);
           await notifyDeliveryFailure(entry, 'tin nhắn', failure.reason);

@@ -2,7 +2,8 @@
  * Which agent message each customer is waiting on, and when to try it again.
  * Attempts are spaced further and further apart, and a message is dropped only
  * after enough attempts AND enough time, so a short outage loses nothing.
- * Kept in memory: a restart starts the count again.
+ * Kept in memory; a caller that has to survive a restart saves `get()` and gives
+ * it back with `restore()`.
  */
 
 const { ENV } = require('../constants/config');
@@ -32,6 +33,7 @@ function createDeliveryRetries({ now = Date.now } = {}) {
   return {
     fail,
     get: (customer) => waiting.get(customer),
+    restore: (customer, state) => waiting.set(customer, { ...state }),
     clear: (customer) => waiting.delete(customer),
     isTooEarly: (customer, messageId) => {
       const state = waiting.get(customer);

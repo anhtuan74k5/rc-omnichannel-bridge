@@ -3,7 +3,8 @@
  * customer message; while Rocket.Chat is unreachable it is attempted again with
  * the same growing pauses as agent messages. The caller keeps the customer's
  * later messages behind it (Telegram: the update offset; webhooks: their queue).
- * Kept in memory.
+ * The retry count is kept in memory. A caller that saves the job (webhooks) gives
+ * back what it saved, so finished steps are not repeated after a restart.
  */
 
 const { AsyncLocalStorage } = require('async_hooks');
@@ -33,13 +34,29 @@ function isTransientRocketChatError(error) {
     || (error.name === 'TypeError' && /fetch failed|terminated/i.test(error.message));
 }
 
-const createJob = (customer, key) => ({ customer, key: String(key), done: new Map() });
+// Later steps are only skipped on a retry; these also need their result back.
+const STEPS_WITH_RESULT = new Set(['ratelimit', 'ai']);
+
+/** `saved` comes from `snapshot()`; `onProgress` runs when there is something new to save. */
+function createJob(customer, key, { saved, onProgress } = {}) {
+  if (saved && saved.told && !outages.has(customer)) outages.set(customer, Date.now());
+  return { customer, key: String(key), done: new Map(Object.entries((saved && saved.done) || {})), onProgress };
+}
+
+/** What has to survive a restart: the finished steps, and whether the customer was told. */
+const snapshot = (job) => ({
+  done: Object.fromEntries([...job.done].map(([name, value]) => [name, STEPS_WITH_RESULT.has(name) ? value : null])),
+  told: outages.has(job.customer),
+});
 
 /** Run `step` once per message: a retry skips what already succeeded. */
 async function once(name, step) {
   const job = current.getStore();
   if (!job) return step();
-  if (!job.done.has(name)) job.done.set(name, await step());
+  if (!job.done.has(name)) {
+    job.done.set(name, await step());
+    if (job.onProgress) job.onProgress();
+  }
   return job.done.get(name);
 }
 
@@ -84,7 +101,10 @@ async function attempt(job, task) {
   try {
     await current.run(job, task);
   } catch (error) {
-    if (error instanceof RetryLaterError) return true;
+    if (error instanceof RetryLaterError) {
+      if (job.onProgress) job.onProgress();
+      return true;
+    }
     throw error;
   }
   const state = retries.get(job.customer);
@@ -118,4 +138,5 @@ module.exports = {
   onArrival,
   once,
   runUntilDone,
+  snapshot,
 };

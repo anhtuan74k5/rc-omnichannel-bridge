@@ -121,8 +121,8 @@ lên: Docker → Rocket.Chat → ngrok → bridge → agent.
 | Docker Desktop lỗi | Khởi động lại Docker Desktop, rồi làm lại từ bước 1; trong lúc đó chiếu video |
 | Mất mạng | Chuyển sang 4G điện thoại; ngrok tự nối lại, nếu không thì chạy lại |
 
-Lưu ý khi khởi động lại bridge: tin Messenger đang chờ Rocket.Chat nằm trong bộ nhớ và sẽ
-mất; tin Telegram (polling) được lấy lại.
+Lưu ý khi khởi động lại bridge: tin Messenger đang chờ Rocket.Chat đã được lưu và gửi tiếp
+khi bridge chạy lại; tin Telegram (polling) được lấy lại.
 
 ## Sau demo
 

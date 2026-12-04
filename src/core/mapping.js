@@ -8,6 +8,10 @@
  * An entry:
  *   { "platform": "telegram", "platformUserId": "<id>", "visitorToken": "<token>",
  *     "roomId": "<room id>", "lastMessageTimestamp": 0, "active": true }
+ *
+ * While messages wait it also carries what a restart needs: `pendingInbound`
+ * (Messenger and Zalo customer messages not yet handled), `agentRetry` and
+ * `agentProgress` (see core/agentWaiting.js).
  */
 
 const path = require('path');
@@ -16,6 +20,7 @@ const { createJsonStore, createSqliteStore } = require('./mappingStore');
 // MAPPING_FILE lets tests (or a second deployment) use a different store.
 const MAPPING_FILE = process.env.MAPPING_FILE || path.join(__dirname, '..', '..', 'mapping.json');
 const MAX_INBOUND_IDS = 100;
+const MAX_PENDING_INBOUND = 50;
 
 let entries = [];
 let store = null;
@@ -118,6 +123,36 @@ function markInboundProcessed(entry, key) {
   update(entry, { processedInboundIds: ids.slice(-MAX_INBOUND_IDS) });
 }
 
+const pendingOf = (entry) => (Array.isArray(entry.pendingInbound) ? entry.pendingInbound : []);
+
+/** Keep a customer message until it is handled. Returns how many old ones had to go. */
+function addPendingInbound(entry, record) {
+  const records = [...pendingOf(entry), record];
+  const dropped = Math.max(0, records.length - MAX_PENDING_INBOUND);
+  update(entry, { pendingInbound: records.slice(dropped) });
+  return dropped;
+}
+
+/** Save changes made to a waiting message; one that was dropped stays dropped. */
+function savePendingInbound(entry, record) {
+  if (pendingOf(entry).includes(record)) save(entry);
+}
+
+/** The message is handled: forget it and remember its key, in one write. */
+function finishInbound(entry, record, key) {
+  if (record) {
+    const records = pendingOf(entry).filter((item) => item.id !== record.id);
+    entry.pendingInbound = records.length > 0 ? records : undefined;
+  }
+  if (key) markInboundProcessed(entry, key);
+  else if (record) save(entry);
+}
+
+/** Customers with messages that were still waiting when the bridge stopped. */
+function getEntriesWithPendingInbound() {
+  return entries.filter((e) => pendingOf(e).length > 0);
+}
+
 /**
  * Return all active entries (used by the polling loop).
  */
@@ -135,5 +170,9 @@ module.exports = {
   update,
   hasProcessedInbound,
   markInboundProcessed,
+  addPendingInbound,
+  savePendingInbound,
+  finishInbound,
+  getEntriesWithPendingInbound,
   getActiveEntries,
 };
