@@ -15,6 +15,9 @@ let classify;
 
 test.before(async () => {
   const port = await mock.listen(0);
+  // The first request of a process also loads the HTTP client, which on a busy PC can
+  // take longer than the short HTTP_TIMEOUT_MS below. Pay that before the tests.
+  await (await fetch(`http://127.0.0.1:${port}/warmup`)).text();
   process.env.FB_GRAPH_BASE_URL = `http://127.0.0.1:${port}/`;
   process.env.TELEGRAM_API_BASE_URL = `http://127.0.0.1:${port}`;
   process.env.FB_PAGE_ACCESS_TOKEN = 'mock-page-token';

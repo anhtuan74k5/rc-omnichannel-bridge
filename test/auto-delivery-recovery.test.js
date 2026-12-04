@@ -39,6 +39,9 @@ async function freePort() {
 
 test.before(async () => {
   const mockPort = await mock.listen(0);
+  // The first request of a process also loads the HTTP client, which on a busy PC can
+  // take longer than the short HTTP_TIMEOUT_MS below. Pay that before the tests.
+  await (await fetch(`http://127.0.0.1:${mockPort}/warmup`)).text();
   aiServer = http.createServer((req, res) => {
     req.resume();
     req.on('end', () => {

@@ -8,6 +8,7 @@ const DEFAULTS = Object.freeze({
   port: 3000,
   pollingIntervalMs: 10000,
   telegramPollIntervalMs: 2000,
+  telegramPollConcurrency: 4,
   requestBodyLimit: '2mb',
   webhookBodyLimit: '1mb',
   rateLimitPerMinute: 20,
@@ -210,6 +211,10 @@ const ENV = Object.freeze({
   },
   get rocketChatRetryWindowMs() {
     return Math.max(0, numberOr(process.env.ROCKETCHAT_RETRY_WINDOW_MS, DEFAULTS.rocketChatRetryWindowMs));
+  },
+  // Customers of one getUpdates batch handled at the same time.
+  get telegramPollConcurrency() {
+    return Math.max(1, Math.floor(numberOr(process.env.TELEGRAM_POLL_CONCURRENCY, DEFAULTS.telegramPollConcurrency)));
   },
   // Opt-in: after the 24 h window, retry the send with Meta's HUMAN_AGENT tag (7 days).
   // Needs the "Human Agent" permission on the Meta app, otherwise Meta still refuses.
