@@ -20,7 +20,7 @@ const { ensureRocketChatRoom } = require('./rocketchatRoom');
  * @param {(text: string) => Promise<unknown>} o.sendNotice  message to the customer
  * @param {{tooLarge: string, failed: string}} o.notices     customer-facing texts
  * @param {(filename: string, reason: string) => string} o.statusMessage  agent-facing line
- * @param {() => Promise<unknown>} [o.afterUpload]  runs inside the guarded block
+ * @param {(roomId: string) => Promise<unknown>} [o.afterUpload]  receives the room that accepted the file
  * @param {boolean} [o.rethrow]     rethrow non-"too large" errors after reporting
  */
 async function relayMediaToRocketChat(o) {
@@ -29,12 +29,12 @@ async function relayMediaToRocketChat(o) {
     const downloaded = await o.download();
     filename = downloaded.filename || filename;
     const { visitorToken, roomId } = await ensureRocketChatRoom(o.platform, o.userId, o.roomName);
-    await rocketchat.uploadLivechatFile(visitorToken, roomId, {
+    const delivered = await rocketchat.uploadLivechatFile(visitorToken, roomId, {
       filename,
       buffer: downloaded.buffer,
       mimeType: downloaded.mimeType,
     });
-    if (o.afterUpload) await o.afterUpload();
+    if (o.afterUpload) await o.afterUpload(delivered?.roomId ?? roomId);
   } catch (err) {
     console.error(`[${o.platform}] Failed to handle ${o.type} ${o.origin}:`, err.message);
     const tooLarge = o.isTooLarge(err);

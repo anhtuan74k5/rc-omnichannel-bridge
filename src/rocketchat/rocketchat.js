@@ -281,25 +281,29 @@ async function postVisitorMessage(visitorToken, roomId, text) {
   return body;
 }
 
-async function sendMessageToRocketChat(visitorToken, roomId, text) {
+async function sendMessageToRocketChat(visitorToken, roomId, text, { retryClosedRoom = true } = {}) {
   try {
-    return await postVisitorMessage(visitorToken, roomId, text);
+    const body = await postVisitorMessage(visitorToken, roomId, text);
+    return { ...body, roomId };
   } catch (error) {
-    if (!isRoomClosedError(error)) throw error;
+    if (!retryClosedRoom || !isRoomClosedError(error)) throw error;
     const currentRoomId = await resolveCurrentRoom(visitorToken, roomId);
     if (!currentRoomId) throw error;
-    return postVisitorMessage(visitorToken, currentRoomId, text);
+    const body = await postVisitorMessage(visitorToken, currentRoomId, text);
+    return { ...body, roomId: currentRoomId };
   }
 }
 
 async function uploadLivechatFile(visitorToken, roomId, file) {
   try {
-    return await postLivechatFile(visitorToken, roomId, file);
+    const body = await postLivechatFile(visitorToken, roomId, file);
+    return { ...body, roomId };
   } catch (error) {
     if (!isMaybeRoomClosedUpload(error)) throw error;
     const currentRoomId = await resolveCurrentRoom(visitorToken, roomId);
     if (!currentRoomId) throw error;
-    return postLivechatFile(visitorToken, currentRoomId, file);
+    const body = await postLivechatFile(visitorToken, currentRoomId, file);
+    return { ...body, roomId: currentRoomId };
   }
 }
 

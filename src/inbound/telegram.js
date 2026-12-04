@@ -22,18 +22,24 @@ async function indexDocumentForAi(chatId, file, options) {
   if (ragDb.enabled) {
     const owner = options.privateChat && rag.telegramOwner(chatId);
     if (!owner || !rag.supports(file.filename)) return;
+    let result;
     try {
-      const result = await rag.enqueue({ owner, ...file, notify: true });
-      if (!options.hasCaption) {
-        await telegram.sendMessage(chatId, statusMessage(result.status, result.filename));
-      }
-      return result.id;
+      result = await rag.enqueue({ owner, ...file, notify: true });
     } catch (error) {
       console.warn('[rag] Telegram document could not be queued.');
       const message = error instanceof rag.InputError ? error.message : MESSAGES.telegram.documentUploadFailed;
       await telegram.sendMessage(chatId, message).catch(() => {});
       return null;
     }
+    await rag.rememberDocument(owner, options.roomId, result.id).catch(() => {
+      console.warn('[rag] Could not remember Telegram document selection.');
+    });
+    if (!options.hasCaption) {
+      await telegram.sendMessage(chatId, statusMessage(result.status, result.filename)).catch(() => {
+        console.warn('[rag] Could not send Telegram indexing status.');
+      });
+    }
+    return result.id;
   }
   let result;
   try {
@@ -76,8 +82,8 @@ async function handleTelegramDocument(chatId, document, caption, options = {}) {
     sendNotice: (text) => telegram.sendMessage(chatId, text),
     notices: { tooLarge: MESSAGES.telegram.mediaTooLarge, failed: MESSAGES.telegram.mediaUploadFailed },
     statusMessage: (name, reason) => MESSAGES.telegram.mediaUploadStatus('document', name, reason),
-    afterUpload: async () => {
-      const documentId = await indexDocumentForAi(chatId, file, { ...options, hasCaption: Boolean(caption?.trim()) });
+    afterUpload: async (roomId) => {
+      const documentId = await indexDocumentForAi(chatId, file, { ...options, roomId, hasCaption: Boolean(caption?.trim()) });
       if (caption && caption.trim()) {
         await forwardToRocketChat(CHANNELS.telegram, chatId, `TG ${chatId}`, caption.trim(), { ...options, documentId });
       }

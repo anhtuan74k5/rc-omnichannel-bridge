@@ -12,9 +12,9 @@ class PermanentFailure extends Error {}
 async function assertReady() {
   embeddings.validate();
   await db.query(`
-    SELECT d.status, c.embedding, f.selected_at FROM rag.documents d
+    SELECT d.status, c.embedding, f.room_id FROM rag.documents d
     JOIN rag.chunks c ON d.id = c.document_id
-    LEFT JOIN rag.document_focus f ON d.id = f.document_id LIMIT 0
+    LEFT JOIN rag.document_focus f ON (d.namespace, d.id) = (f.namespace, f.document_id) LIMIT 0
   `);
   await storage.check();
 }

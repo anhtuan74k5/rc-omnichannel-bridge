@@ -214,7 +214,8 @@ test('a message to a closed room continues in the new room and resets room state
     throw new Error(`unexpected request ${target}`);
   };
 
-  await rocketchat.sendMessageToRocketChat('visitor_closed-1', 'old-room', 'xin chào');
+  const delivery = await rocketchat.sendMessageToRocketChat('visitor_closed-1', 'old-room', 'xin chào');
+  assert.equal(delivery.roomId, 'new-room');
   assert.deepEqual(posted, ['old-room', 'new-room']);
   assert.equal(entry.roomId, 'new-room');
   assert.equal(entry.lastMessageTimestamp, 0);
@@ -253,9 +254,10 @@ test('an upload refused with 403 unauthorized recovers when the room moved on', 
     if (target.includes('/api/v1/livechat/room?token=')) return json({ room: { _id: 'new-room' } });
     throw new Error(`unexpected request ${target}`);
   };
-  await rocketchat.uploadLivechatFile('visitor_closed-2', 'old-room', {
+  const delivery = await rocketchat.uploadLivechatFile('visitor_closed-2', 'old-room', {
     filename: 'a.txt', buffer: Buffer.from('abc'), mimeType: 'text/plain',
   });
+  assert.equal(delivery.roomId, 'new-room');
   assert.deepEqual(uploads, ['old-room', 'new-room']);
   assert.equal(entry.roomId, 'new-room');
 });

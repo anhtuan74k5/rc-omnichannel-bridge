@@ -29,7 +29,7 @@ function pdf() {
   return Buffer.from(`${file}xref\n0 8\n0000000000 65535 f \n${offsets.join('')}trailer\n<< /Size 8 /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
 }
 
-test('cloud RAG processes Telegram PDFs, isolates readers, and replaces and deletes sources', {
+test('cloud RAG processes Telegram PDFs, isolates readers and rooms, and replaces and deletes sources', {
   skip: !process.env.RAG_TEST_DATABASE_URL && 'Set RAG_TEST_DATABASE_URL to a disposable PostgreSQL database.',
 }, async (t) => {
   Object.assign(process.env, {
@@ -116,11 +116,23 @@ test('cloud RAG processes Telegram PDFs, isolates readers, and replaces and dele
   const sent = [];
   const roomMessages = [];
   const entries = new Map();
+  let reopenTo;
   t.mock.method(telegram, 'sendMessage', async (chat, message) => sent.push({ chat, message }));
-  t.mock.method(rc, 'getOrCreateVisitor', async () => 'test-visitor');
-  t.mock.method(rc, 'getOrCreateRoom', async () => 'test-room');
-  t.mock.method(rc, 'uploadLivechatFile', async () => {});
-  t.mock.method(rc, 'sendMessageToRocketChat', async (_token, _room, message) => roomMessages.push(message));
+  t.mock.method(rc, 'getOrCreateVisitor', async (id) => id);
+  t.mock.method(rc, 'getOrCreateRoom', async (id) => entries.get(id).roomId || 'closed-room');
+  t.mock.method(rc, 'uploadLivechatFile', async (id) => {
+    entries.get(id).roomId = 'upload-room';
+    return { roomId: 'upload-room' };
+  });
+  t.mock.method(rc, 'sendMessageToRocketChat', async (id, roomId, message) => {
+    if (reopenTo) {
+      roomId = reopenTo;
+      Object.assign(entries.get(id), { roomId, agentActiveAt: 0 });
+      reopenTo = null;
+    }
+    roomMessages.push({ roomId, message });
+    return { roomId };
+  });
   t.mock.method(mapping, 'findByPlatformUser', (_platform, id) => entries.get(id));
   t.mock.method(mapping, 'getOrCreate', (_platform, id) => {
     if (!entries.has(id)) entries.set(id, {});
@@ -146,6 +158,12 @@ test('cloud RAG processes Telegram PDFs, isolates readers, and replaces and dele
   const [privateDoc] = await store.list(owner);
   assert.equal(privateDoc.status, 'queued');
   assert.deepEqual(await store.retrieve(owner, question), []);
+  const followUp = 'Trang 2 nói gì?';
+  assert.equal((await event(101, { text: followUp })).status, 200);
+  assert.match(sent.at(-1).message, /đang xử lý/u);
+  await assert.rejects(db.query(`
+    INSERT INTO rag.document_focus (namespace, owner_key, room_id, document_id) VALUES ($1, $2, $3, $4)
+  `, [randomUUID(), owner, 'upload-room', privateDoc.id]), { code: '23503' });
 
   assert.equal(await worker.processNext(), true);
   assert.equal((await store.list(owner))[0].status, 'ready');
@@ -156,9 +174,21 @@ test('cloud RAG processes Telegram PDFs, isolates readers, and replaces and dele
   assert.deepEqual(await store.retrieve(second, question), []);
   assert.deepEqual(await store.retrieve('telegram:456:101', question), []);
   assert.equal(await store.currentDocument(second, 'Tóm tắt Bảo hành.pdf'), null);
-  assert.equal((await event(101, { text: question })).status, 200);
+  assert.equal((await event(101, { text: followUp })).status, 200);
   assert.match(sent.at(-1).message, /18 tháng.*Bảo hành\.pdf, p\. 2/su);
-  assert.ok(roomMessages.some((msg) => msg.includes('Bảo hành.pdf, p. 2')));
+  assert.ok(roomMessages.some(({ roomId, message }) => roomId === 'upload-room' && message.includes('Bảo hành.pdf, p. 2')));
+  assert.equal(await store.currentDocument(second, followUp, { roomId: 'upload-room' }), null);
+
+  entries.get(101).agentActiveAt = Date.now();
+  reopenTo = 'next-room';
+  const callsBeforeReopen = observed.length;
+  assert.equal((await event(101, { text: followUp })).status, 200);
+  assert.equal(observed.length, callsBeforeReopen);
+  assert.match(sent.at(-1).message, /cho mình tên file/u);
+  assert.equal(roomMessages.at(-1).roomId, 'next-room');
+  assert.equal((await event(101, { text: 'Tóm tắt Bảo hành.pdf' })).status, 200);
+  assert.match(sent.at(-1).message, /Bảo hành\.pdf/u);
+  assert.equal((await store.currentDocument(owner, followUp, { roomId: 'next-room' })).id, privateDoc.id);
   assert.equal((await event(102, { text: question })).status, 200);
   assert.deepEqual(observed.at(-1).excerpts, []);
   invalidCitation = true;
@@ -182,14 +212,17 @@ test('cloud RAG processes Telegram PDFs, isolates readers, and replaces and dele
   assert.equal(newer.status, 202);
   const newId = (await newer.json()).document.id;
   assert.match((await store.retrieve(second, 'hotline'))[0].text, /0123/);
+  assert.match((await store.retrieve(null, 'hotline'))[0].text, /0123/);
   await worker.processNext();
   failEmbedding = true;
   const search = await store.retrieve(second, 'hotline');
   assert.deepEqual(search.map(({ text }) => text), ['Hotline 9876.']);
+  await store.currentDocument(second, 'Tóm tắt new-contact.txt', { roomId: 'room-102' });
   await worker.processNext();
   assert.equal(files.has(oldId), false);
   assert.equal((await fetch(`${base}/documents/${newId}`, { method: 'DELETE', headers: admin })).status, 202);
   assert.deepEqual(await store.retrieve(second, 'hotline'), []);
   await worker.processNext();
   assert.equal(files.has(newId), false);
+  assert.equal((await db.query('SELECT 1 FROM rag.document_focus WHERE document_id = $1', [newId])).rowCount, 0);
 });

@@ -5,7 +5,8 @@
 const mapping = require('../core/mapping');
 const rocketchat = require('../rocketchat/rocketchat');
 const ai = require('../knowledge/ai');
-const { ENV } = require('../constants/config');
+const ragDb = require('../knowledge/rag/db');
+const { CHANNELS, ENV } = require('../constants/config');
 const { MESSAGES } = require('../constants/messages');
 const metrics = require('../core/metrics');
 const { rateLimiter } = require('../runtime');
@@ -87,15 +88,17 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
 
   // Once a human is involved the AI stays out of the way (until it times out or
   // the customer types /bot), otherwise it would answer between agent messages.
-  const aiPaused = ai.isEnabled() && isAiPaused(known);
+  const aiEnabled = ai.isEnabled();
+  const useRoomFocus = aiEnabled && ragDb.enabled && platform === CHANNELS.telegram && options.privateChat;
+  let aiPaused = aiEnabled && isAiPaused(known);
 
-  // 0. Try AI auto-reply first (if enabled and not paused).
   let aiReply = null;
   let aiDeclined = false;
-  if (ai.isEnabled() && !aiPaused) {
+  async function tryAi(roomId) {
+    if (!aiEnabled || aiPaused) return;
     try {
       const decision = await ai.askAI(text, {
-        platform, platformUserId, privateChat: options.privateChat, documentId: options.documentId,
+        platform, platformUserId, roomId, privateChat: options.privateChat, documentId: options.documentId,
       });
       if (decision.handled && decision.reply) {
         aiReply = decision.reply;
@@ -107,16 +110,28 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     } catch (err) {
       console.error('[ai] AI call failed, falling back to agent:', err.message);
     }
+    timer.mark('ai');
   }
 
-  timer.mark('ai');
+  if (!useRoomFocus) await tryAi();
+  let delivered = false;
   try {
-    const { visitorToken, roomId } = await ensureRocketChatRoom(platform, platformUserId, name);
+    const room = await ensureRocketChatRoom(platform, platformUserId, name);
+    const { visitorToken } = room;
 
-    // 4. Send the visitor message into the room.
-    await rocketchat.sendMessageToRocketChat(visitorToken, roomId, text);
+    const delivery = await rocketchat.sendMessageToRocketChat(visitorToken, room.roomId, text);
+    const roomId = delivery?.roomId ?? room.roomId;
+    delivered = true;
     timer.mark('rocketchat');
-    if (!aiPaused && isAiPaused(mapping.findByPlatformUser(platform, platformUserId))) return;
+    if (useRoomFocus) {
+      // The visitor message can reopen a closed room. Use the room that accepted it.
+      aiPaused = isAiPaused(mapping.findByPlatformUser(platform, platformUserId));
+      await tryAi(roomId);
+    }
+    const active = mapping.findByPlatformUser(platform, platformUserId);
+    if (!aiPaused && isAiPaused(active)) return;
+    if (useRoomFocus && active?.roomId && active.roomId !== roomId) return;
+    const deliveryOptions = { retryClosedRoom: !useRoomFocus };
 
     // 5. If AI handled it, also send the AI reply into the room so the agent
     //    can see the full AI conversation in Omnichannel, AND send it to the
@@ -125,7 +140,8 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
       await rocketchat.sendMessageToRocketChat(
         visitorToken,
         roomId,
-        MESSAGES.bridge.aiReplyForRoom(aiReply)
+        MESSAGES.bridge.aiReplyForRoom(aiReply),
+        deliveryOptions
       );
       try {
         await sendReplyToPlatform(platform, platformUserId, aiReply);
@@ -133,16 +149,19 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
       } catch (err) {
         console.error(`[${platform}] Failed to send AI reply back to platform:`, err.message);
       }
-    } else if (ai.isEnabled() && !aiPaused) {
+    } else if (aiEnabled && !aiPaused) {
       // Tell the customer once; from now on messages go straight to the agent.
       await rocketchat.sendMessageToRocketChat(
         visitorToken,
         roomId,
-        MESSAGES.bridge.aiHandoffForRoom(AI_HANDOFF_MESSAGE)
+        MESSAGES.bridge.aiHandoffForRoom(AI_HANDOFF_MESSAGE),
+        deliveryOptions
       );
       if (aiDeclined) {
         const entry = mapping.findByPlatformUser(platform, platformUserId);
-        if (entry) mapping.update(entry, { aiHandoffAt: Date.now() });
+        if (entry && (!useRoomFocus || entry.roomId === roomId)) {
+          mapping.update(entry, { aiHandoffAt: Date.now() });
+        }
       }
       try {
         await sendReplyToPlatform(platform, platformUserId, AI_HANDOFF_MESSAGE);
@@ -151,6 +170,10 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
       }
     }
   } catch (err) {
+    if (useRoomFocus && !delivered) {
+      aiPaused = isAiPaused(mapping.findByPlatformUser(platform, platformUserId));
+      await tryAi();
+    }
     if (!aiReply) {
       console.error(`[rocketchat] Failed to route message for ${platform}:${platformUserId}:`, err.message);
       try {

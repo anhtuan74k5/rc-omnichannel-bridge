@@ -29,7 +29,7 @@ async function prepare(question, context) {
   if (!db.enabled) return null;
   const owner = context.platform === 'telegram' && context.privateChat
     ? store.telegramOwner(context.platformUserId) : null;
-  const focused = await store.currentDocument(owner, question, context.documentId);
+  const focused = await store.currentDocument(owner, question, context);
   if (focused === null) {
     return { directReply: 'Mình chưa tìm thấy tài liệu bạn đang nhắc tới. Bạn gửi file hoặc cho mình tên file nhé.' };
   }

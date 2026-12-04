@@ -154,18 +154,18 @@ function refersToFile(question) {
     || /^(?:trang \d+|y thu (?:\d+|hai|ba|tu)|(?:page|point) \d+)\b/.test(text);
 }
 
-async function rememberDocument(owner, document) {
-  if (!owner || document?.status !== 'ready') return;
+async function rememberDocument(owner, roomId, documentId) {
+  if (!owner || !roomId || !documentId) return;
   await db.query(`
-    INSERT INTO rag.document_focus (namespace, owner_key, document_id)
-    SELECT $1, $2, id FROM rag.documents WHERE id = $3 AND namespace = $1
-      AND status = 'ready' AND owner_key IN ('shared', $2)
-    ON CONFLICT (namespace, owner_key) DO UPDATE
+    INSERT INTO rag.document_focus (namespace, owner_key, room_id, document_id)
+    SELECT $1, $2, $3, id FROM rag.documents WHERE id = $4 AND namespace = $1
+      AND status NOT IN ('uploading', 'deleting') AND owner_key IN ('shared', $2)
+    ON CONFLICT (namespace, owner_key, room_id) DO UPDATE
       SET document_id = EXCLUDED.document_id, selected_at = now()
-  `, [db.namespace, owner, document.id]);
+  `, [db.namespace, owner, roomId, documentId]);
 }
 
-async function currentDocument(owner, question, documentId) {
+async function currentDocument(owner, question, { roomId, documentId } = {}) {
   const questionText = String(question).normalize('NFC').toLowerCase();
   if (documentId || /\.(?:pdf|docx|txt|md|csv|tsv|json)\b/i.test(questionText)) {
     const { rows: [document] } = await db.query(`
@@ -175,20 +175,19 @@ async function currentDocument(owner, question, documentId) {
         AND CASE WHEN $3::uuid IS NOT NULL THEN id = $3 ELSE strpos($4, lower(filename)) > 0 END
       ORDER BY length(filename) DESC, (owner_key = $2) DESC, created_at DESC, id LIMIT 1
     `, [db.namespace, owner, documentId ?? null, questionText]);
-    await rememberDocument(owner, document);
+    await rememberDocument(owner, roomId, document?.id);
     return document || null;
   }
   if (!refersToFile(question)) return undefined;
-  if (!owner) return null;
-  const { rows } = await db.query(`
+  if (!owner || !roomId) return null;
+  const { rows: [document] } = await db.query(`
     SELECT d.id, d.filename, d.status, d.owner_key
-    FROM rag.documents d
-    LEFT JOIN rag.document_focus f ON f.namespace = $1 AND f.owner_key = $2 AND f.document_id = d.id
-    WHERE d.namespace = $1 AND d.status NOT IN ('uploading', 'deleting')
-      AND (d.owner_key = $2 OR (d.owner_key = 'shared' AND f.document_id IS NOT NULL))
-    ORDER BY GREATEST(d.created_at, f.selected_at) DESC, d.id LIMIT 1
-  `, [db.namespace, owner]);
-  return rows[0] || null;
+    FROM rag.document_focus f
+    JOIN rag.documents d ON (d.namespace, d.id) = (f.namespace, f.document_id)
+    WHERE f.namespace = $1 AND f.owner_key = $2 AND f.room_id = $3
+      AND d.owner_key IN ('shared', $2) AND d.status NOT IN ('uploading', 'deleting')
+  `, [db.namespace, owner, roomId]);
+  return document || null;
 }
 
 async function retrieve(owner, question, focused) {
@@ -256,5 +255,5 @@ async function summarize(owner, focused) {
 
 module.exports = {
   InputError, maxFileBytes, supports, telegramOwner, notificationChat,
-  enqueue, list, remove, reindex, refersToFile, currentDocument, retrieve, summarize,
+  enqueue, list, remove, reindex, refersToFile, rememberDocument, currentDocument, retrieve, summarize,
 };
