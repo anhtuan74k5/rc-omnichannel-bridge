@@ -10,6 +10,7 @@
     "test:e2e": "node scripts/e2e/compose-e2e.js",
     "tg:set-webhook": "node src/platforms/telegram.js --set-webhook",
     "fb:check": "node scripts/fb-check.js",
+    "demo:check": "node scripts/demo-check.js",
     "lint": "eslint ."
   },
   "keywords": [
