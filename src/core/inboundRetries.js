@@ -60,6 +60,9 @@ async function once(name, step) {
   return job.done.get(name);
 }
 
+/** When the platform says the current message was sent; undefined if it does not. */
+const sentAt = () => (current.getStore() || {}).sentAt;
+
 /** Do `step` now for a message that has to wait, as if it was handled on arrival. */
 function onArrival(job, name, step) {
   if (!job.done.has(name)) job.done.set(name, step());
@@ -138,5 +141,6 @@ module.exports = {
   onArrival,
   once,
   runUntilDone,
+  sentAt,
   snapshot,
 };

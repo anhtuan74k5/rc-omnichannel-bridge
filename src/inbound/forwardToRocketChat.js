@@ -55,7 +55,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
   // Per-customer rate limit: skip the message (and the AI) once a customer floods.
   const limit = options.skipRateLimit
     ? { allowed: true }
-    : await inbound.once('ratelimit', () => rateLimiter.check(customer));
+    : await inbound.once('ratelimit', () => rateLimiter.check(customer, inbound.sentAt()));
   if (!limit.allowed) {
     console.warn(`[ratelimit] Dropping message from ${platform}:${platformUserId}.`);
     if (limit.notify) {

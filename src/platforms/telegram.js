@@ -150,7 +150,11 @@ const customerOf = (update) => {
 
 function jobFor(update) {
   if (!updateJobs.has(update.update_id)) {
-    updateJobs.set(update.update_id, inbound.createJob(customerOf(update), `update-${update.update_id}`));
+    const job = inbound.createJob(customerOf(update), `update-${update.update_id}`);
+    // A backlog read at once is rate limited by when it was sent.
+    const message = update.message || update.edited_message;
+    job.sentAt = Number(message && (message.edit_date || message.date)) * 1000 || undefined;
+    updateJobs.set(update.update_id, job);
   }
   return updateJobs.get(update.update_id);
 }
@@ -174,7 +178,8 @@ function runInChatOrder(update, handlers) {
     if (held && held.updateId < update.update_id
       && Date.now() - held.at < ENV.rocketChatRetryWindowMs + 60000) {
       // Counted now: the whole backlog is delivered at once later.
-      inbound.onArrival(jobFor(update), 'ratelimit', () => rateLimiter.check(customer));
+      const job = jobFor(update);
+      inbound.onArrival(job, 'ratelimit', () => rateLimiter.check(customer, job.sentAt));
       throw new inbound.RetryLaterError();
     }
     const waiting = await inbound.attempt(jobFor(update), () => handleWebhook(update, ...handlers));
@@ -261,7 +266,7 @@ async function pollChat(chatUpdates, batch, handlers) {
 
     const job = jobFor(update);
     if (blocked) {
-      inbound.onArrival(job, 'ratelimit', () => rateLimiter.check(job.customer));
+      inbound.onArrival(job, 'ratelimit', () => rateLimiter.check(job.customer, job.sentAt));
       continue;
     }
     if (inbound.delayFor(job) > 0) {

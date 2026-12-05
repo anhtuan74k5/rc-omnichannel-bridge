@@ -29,7 +29,7 @@ const inbound = require('../core/inboundRetries');
 async function relayMediaToRocketChat(o) {
   // Files count against the same per-customer limit as text.
   const customer = `${o.platform}:${o.userId}`;
-  const limit = await inbound.once('ratelimit', () => rateLimiter.check(customer));
+  const limit = await inbound.once('ratelimit', () => rateLimiter.check(customer, inbound.sentAt()));
   if (!limit.allowed) {
     console.warn(`[ratelimit] Dropping ${o.type} ${o.origin}.`);
     if (limit.notify) {
