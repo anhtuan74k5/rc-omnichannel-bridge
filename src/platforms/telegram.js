@@ -173,6 +173,8 @@ function runInChatOrder(update, handlers) {
     // Forgotten if Telegram never delivered the waiting update again.
     if (held && held.updateId < update.update_id
       && Date.now() - held.at < ENV.rocketChatRetryWindowMs + 60000) {
+      // Counted now: the whole backlog is delivered at once later.
+      inbound.onArrival(jobFor(update), 'ratelimit', () => rateLimiter.check(customer));
       throw new inbound.RetryLaterError();
     }
     const waiting = await inbound.attempt(jobFor(update), () => handleWebhook(update, ...handlers));
