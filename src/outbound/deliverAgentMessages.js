@@ -44,6 +44,19 @@ function markMessageProcessed(entry, messageId, timestamp, { moveCursor = true }
 // The id is saved to disk, so a message without one is named by a hash of its text.
 const idOf = (msg) => msg._id || `${new Date(msg.ts).getTime()}:${hashText(msg.msg || '')}`;
 
+/** The agent's own words, formatted for the platform. */
+async function sendAgentText(entry, text, skipParts) {
+  if (entry.platform === 'facebook') {
+    // Messenger has no formatting or date entity: plain text, split at 2000.
+    await facebook.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone, skipParts });
+  } else if (entry.platform === 'telegram') {
+    // Agent text only: render Rocket.Chat Markdown (bold/italic/strike/code).
+    await telegram.sendMessage(entry.platformUserId, text, { markdown: true, skipParts });
+  } else if (entry.platform === 'zalo') {
+    await zalo.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone, skipParts });
+  }
+}
+
 /**
  * Deliver agent messages (from polling or the Rocket.Chat webhook) to the
  * customer's platform. Runs one at a time per customer, and skips messages the
@@ -157,6 +170,15 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
               break;
             }
             // Given up: tell the agent and, once, the customer.
+            // This file was carrying the message text, which must not go with it.
+            if (completed.size === 0 && text) {
+              try {
+                await sendAgentText(entry, text);
+              } catch (textErr) {
+                console.error('[poll] Failed to send the text of a failed attachment:', textErr.message);
+                await notifyDeliveryFailure(entry, 'tin nhắn', classifyDeliveryError(entry.platform, textErr).reason);
+              }
+            }
             completed.add(attachment.source);
             retries.saveDelivered(entry, id, completed);
             settle(id);
@@ -193,15 +215,7 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
       // Long texts resume from the failed part; an edited one is sent again in full.
       const skipParts = retries.partsSent(entry, id, text);
       try {
-        if (entry.platform === 'facebook') {
-          // Messenger has no formatting or date entity: plain text, split at 2000.
-          await facebook.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone, skipParts });
-        } else if (entry.platform === 'telegram') {
-          // Agent text only: render Rocket.Chat Markdown (bold/italic/strike/code).
-          await telegram.sendMessage(entry.platformUserId, text, { markdown: true, skipParts });
-        } else if (entry.platform === 'zalo') {
-          await zalo.sendAgentMessage(entry.platformUserId, text, { timeZone: ENV.timezone, skipParts });
-        }
+        await sendAgentText(entry, text, skipParts);
         settle(id);
         mark(messageId, ts);
         retries.forgetProgress(entry, id);
