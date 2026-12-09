@@ -5,6 +5,9 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
+// Retry pauses are covered by delivery-retries.test.js.
+process.env.ROCKETCHAT_RETRY_BASE_MS = '0';
+process.env.ROCKETCHAT_RETRY_WINDOW_MS = '0';
 const crypto = require('crypto');
 const fs = require('fs');
 const http = require('http');
@@ -20,7 +23,7 @@ const mappingFile = tmp('mapping.json');
 const mock = createMock();
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-let mapping; let rocketchat; let facebook; let telegram; let indexModule; let MESSAGES;
+let mapping; let rocketchat; let facebook; let indexModule; let MESSAGES;
 let aiServer; let appPort;
 const ai = { mode: 'decline', calls: 0 };
 const room = [];
@@ -36,6 +39,9 @@ async function freePort() {
 
 test.before(async () => {
   const mockPort = await mock.listen(0);
+  // The first request of a process also loads the HTTP client, which on a busy PC can
+  // take longer than the short HTTP_TIMEOUT_MS below. Pay that before the tests.
+  await (await fetch(`http://127.0.0.1:${mockPort}/warmup`)).text();
   aiServer = http.createServer((req, res) => {
     req.resume();
     req.on('end', () => {
@@ -85,7 +91,6 @@ test.before(async () => {
   mapping = require('../src/core/mapping');
   rocketchat = require('../src/rocketchat/rocketchat');
   facebook = require('../src/platforms/facebook');
-  telegram = require('../src/platforms/telegram');
   ({ MESSAGES } = require('../src/constants/messages'));
   indexModule = require('..');
   mapping.load();

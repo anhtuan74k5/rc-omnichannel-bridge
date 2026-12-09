@@ -8,6 +8,7 @@ const DEFAULTS = Object.freeze({
   port: 3000,
   pollingIntervalMs: 10000,
   telegramPollIntervalMs: 2000,
+  telegramPollConcurrency: 4,
   requestBodyLimit: '2mb',
   webhookBodyLimit: '1mb',
   rateLimitPerMinute: 20,
@@ -22,6 +23,7 @@ const DEFAULTS = Object.freeze({
   aiModel: 'gpt-4o-mini',
   aiResumeAfterMinutes: 30,
   aiTimeoutMs: 30000,
+  aiMaxTokens: 4096,
   timezone: 'Asia/Bangkok',
   documentChunkSize: 1200,
   documentChunkOverlap: 150,
@@ -32,6 +34,8 @@ const DEFAULTS = Object.freeze({
   maxOutboundMediaBytes: 50 * 1024 * 1024,
   telegramMaxUpdateRetries: 3,
   rocketChatMaxMessageRetries: 3,
+  rocketChatRetryBaseMs: 5000,
+  rocketChatRetryWindowMs: 10 * 60 * 1000,
   rocketChatPollIntervalMs: 10000,
   // Rocket.Chat's default API limit is 10 calls/60 s per endpoint; stay below it.
   rocketChatPollMaxCallsPerMinute: 8,
@@ -46,6 +50,12 @@ const DEFAULTS = Object.freeze({
 const trimUrl = (value, fallback) => String(value || fallback).trim().replace(/\/+$/, '');
 const TELEGRAM_BASE_URL = trimUrl(process.env.TELEGRAM_API_BASE_URL, 'https://api.telegram.org');
 const FB_GRAPH_BASE_URL = trimUrl(process.env.FB_GRAPH_BASE_URL, 'https://graph.facebook.com');
+
+/** A mistyped number must not become NaN (a limit that is never reached). */
+const numberOr = (raw, fallback) => {
+  const value = Number(raw || fallback);
+  return Number.isFinite(value) ? value : fallback;
+};
 
 const API = Object.freeze({
   telegram: {
@@ -172,6 +182,10 @@ const ENV = Object.freeze({
   aiBusinessContext: (process.env.AI_BUSINESS_CONTEXT || '').trim(),
   aiHandoffMessage: process.env.AI_HANDOFF_MESSAGE || '',
   aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS || DEFAULTS.aiTimeoutMs),
+  // Ask the provider for a JSON object (response_format); 'false' if it cannot.
+  get aiJsonMode() { return process.env.AI_JSON_MODE !== 'false'; },
+  // Longest answer the model may produce; 0 leaves the provider's default.
+  get aiMaxTokens() { return Math.max(0, Math.floor(numberOr(process.env.AI_MAX_TOKENS, DEFAULTS.aiMaxTokens))); },
   // After a handoff or an agent reply the AI stays silent in that room for this long.
   aiResumeAfterMs: Math.max(
     0,
@@ -189,12 +203,24 @@ const ENV = Object.freeze({
   ),
   telegramMaxUpdateRetries: Math.max(
     1,
-    Number(process.env.TELEGRAM_MAX_UPDATE_RETRIES || DEFAULTS.telegramMaxUpdateRetries)
+    numberOr(process.env.TELEGRAM_MAX_UPDATE_RETRIES, DEFAULTS.telegramMaxUpdateRetries)
   ),
   rocketChatMaxMessageRetries: Math.max(
     1,
-    Number(process.env.ROCKETCHAT_MAX_MESSAGE_RETRIES || DEFAULTS.rocketChatMaxMessageRetries)
+    numberOr(process.env.ROCKETCHAT_MAX_MESSAGE_RETRIES, DEFAULTS.rocketChatMaxMessageRetries)
   ),
+  // A failing agent message is retried with growing pauses and dropped only after
+  // ROCKETCHAT_MAX_MESSAGE_RETRIES attempts spread over at least this window.
+  get rocketChatRetryBaseMs() {
+    return Math.max(0, numberOr(process.env.ROCKETCHAT_RETRY_BASE_MS, DEFAULTS.rocketChatRetryBaseMs));
+  },
+  get rocketChatRetryWindowMs() {
+    return Math.max(0, numberOr(process.env.ROCKETCHAT_RETRY_WINDOW_MS, DEFAULTS.rocketChatRetryWindowMs));
+  },
+  // Customers of one getUpdates batch handled at the same time.
+  get telegramPollConcurrency() {
+    return Math.max(1, Math.floor(numberOr(process.env.TELEGRAM_POLL_CONCURRENCY, DEFAULTS.telegramPollConcurrency)));
+  },
   // Opt-in: after the 24 h window, retry the send with Meta's HUMAN_AGENT tag (7 days).
   // Needs the "Human Agent" permission on the Meta app, otherwise Meta still refuses.
   // (Getters: read when used, so tests and hot config changes need no reload.)

@@ -232,13 +232,14 @@ default API limit is 10 calls per minute, so raise it first (Administration → 
 | `TELEGRAM_BOT_TOKEN` | For Telegram | Token from BotFather |
 | `TELEGRAM_POLLING` | No | `true` to receive updates with `getUpdates` |
 | `TELEGRAM_POLL_INTERVAL_MS` | No | Polling interval, default `2000` |
+| `TELEGRAM_POLL_CONCURRENCY` | No | Customers of one polled batch handled at the same time, default `4`; `1` = one at a time |
 | `TELEGRAM_WEBHOOK_SECRET` | Recommended for webhooks | Secret checked on every webhook request |
 | `TELEGRAM_WEBHOOK_URL` | For the helper | Public URL of `/webhook/telegram` |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | No | Comma-separated chat ids; empty allows every chat |
 | `TELEGRAM_MAX_DOCUMENT_BYTES` | No | Document size limit, default 100 MB (the cloud Bot API stops at 20 MB) |
 | `TELEGRAM_MAX_MEDIA_BYTES` | No | Photo/video/voice size limit, default 20 MB (100 MB with a local Bot API server) |
 | `TELEGRAM_LOCAL_FILES_DIR` | No | Folder shared with a [local Bot API server](#files-above-20-mb-local-bot-api-server) |
-| `TELEGRAM_MAX_UPDATE_RETRIES` | No | Attempts per update before it is skipped, default `3` |
+| `TELEGRAM_MAX_UPDATE_RETRIES` | No | Attempts per update (polling or webhook) before it is skipped, default `3` |
 | `TELEGRAM_RENDER_MARKDOWN` | No | Default `true`; `false` sends agent messages as plain text |
 
 With polling off and no `TELEGRAM_WEBHOOK_SECRET`, the bridge logs a startup warning
@@ -298,6 +299,8 @@ Tokens and secrets are never written to the log.
 | `AI_HANDOFF_MESSAGE` | see `src/constants/messages.js` | Sent when the AI hands over to an agent |
 | `AI_RESUME_AFTER_MINUTES` | `30` | AI stays silent in a room this long after a handoff or an agent reply |
 | `AI_TIMEOUT_MS` | `30000` | A slower AI answer is dropped and the message goes to an agent |
+| `AI_JSON_MODE` | `true` | Ask for a JSON answer (`response_format`); retried without it if the provider rejects it |
+| `AI_MAX_TOKENS` | `4096` | Longest answer the model may produce; `0` keeps the provider's default |
 | `ADMIN_API_KEY` | empty | Bearer key for `/documents`; empty disables both document routes (`503`) |
 | `REQUEST_BODY_LIMIT` | `2mb` | Body limit for `/documents/upload` only |
 | `DOCUMENT_CHUNK_SIZE` | `1200` | Document chunk size |
@@ -319,6 +322,9 @@ guessing. Documents are matched by keywords, not by meaning.
 | `HTTP_TIMEOUT_MS` | `15000` | Timeout for normal HTTP requests |
 | `HTTP_UPLOAD_TIMEOUT_MS` | `120000` | Timeout for media downloads and uploads |
 | `MAX_OUTBOUND_MEDIA_BYTES` | 50 MB | Largest Rocket.Chat file the bridge downloads to forward |
+| `ROCKETCHAT_MAX_MESSAGE_RETRIES` | `3` | Minimum attempts before a waiting message (either direction) is given up |
+| `ROCKETCHAT_RETRY_BASE_MS` | `5000` | First pause between attempts; doubles up to 60 s |
+| `ROCKETCHAT_RETRY_WINDOW_MS` | `600000` | Minimum time to keep trying |
 | `CONVERSATION_CLOSED_NOTICE` | `true` | Tell the customer when an agent ends the chat |
 | `CONVERSATION_CLOSED_MESSAGE` | see `src/constants/messages.js` | Custom text for that notice |
 | `MAPPING_STORE` | `json` (`sqlite` in Docker Compose) | How the visitor/room mapping is stored |
@@ -369,9 +375,14 @@ TELEGRAM_BOT_TOKEN=<your-token>
 ```
 
 The bridge calls `getUpdates` on a timer. A failed update is retried up to
-`TELEGRAM_MAX_UPDATE_RETRIES` times. The last handled `update_id` is saved next to
-`mapping.json` (`*.tgoffset`, tied to the bot token), so a restart does not process
-the last message again. While polling is on, `POST /webhook/telegram` answers `404`.
+`TELEGRAM_MAX_UPDATE_RETRIES` times (waiting for an unavailable Rocket.Chat does not
+count). The last handled `update_id` is saved next to `mapping.json` (`*.tgoffset`,
+tied to the bot token), so a restart does not process the last message again. While polling is on, `POST /webhook/telegram` answers `404`.
+
+The customers in one `getUpdates` batch are handled in parallel, at most
+`TELEGRAM_POLL_CONCURRENCY` at a time; one customer's messages stay strictly in order.
+A message that fails or waits for Rocket.Chat holds back only that customer. Each
+parallel file transfer is held in memory, so lower the value on a small server.
 
 ### Webhook
 
@@ -484,7 +495,10 @@ Agents can send text, JPG/PNG/GIF images and PDF/Word files.
   once, even when the webhook and polling both report the close. Turn it off with
   `CONVERSATION_CLOSED_NOTICE=false`. The customer's next message opens a **new room**,
   also when Rocket.Chat answers `room-closed`.
-- **Delivery failures.** Temporary errors (network, 5xx, rate limits) are retried up
+- **Rocket.Chat unavailable.** Customer messages wait and are delivered in order
+  when it is back; the customer is told once (see
+  [Logging, retries and stored data](#logging-retries-and-stored-data)).
+- **Delivery failures.** For agent messages, temporary errors (network, 5xx, rate limits) are retried up
   to `ROCKETCHAT_MAX_MESSAGE_RETRIES` times. Permanent errors stop at once: a blocked
   bot, a closed 24-hour window, or rejected content. When the bridge gives up it
   posts `⚠️ [Bridge] …` in the room so the agent knows. A rejected token (Facebook
@@ -592,9 +606,46 @@ Telegram always goes to the agent; with the AI on, readable documents are indexe
 
 ## Logging, retries and stored data
 
+- A failing agent message is retried with growing pauses (5 s up to 60 s) and given up
+  only after `ROCKETCHAT_MAX_MESSAGE_RETRIES` attempts spread over at least
+  `ROCKETCHAT_RETRY_WINDOW_MS` (10 minutes). Later messages wait, so order is kept. A
+  refusal that retrying cannot fix is reported to the agent at once. A long message
+  resumes from the part that failed; if only the rest of a long file caption fails,
+  the file is not sent again and the agent is told. If the customer moves to a new
+  room before a message could be sent, the agent is told there.
+- A customer message that Rocket.Chat cannot take for a temporary reason (network
+  error, timeout, `408`, `429`, `5xx`) is kept and retried with the same pauses and the
+  same limits (`ROCKETCHAT_MAX_MESSAGE_RETRIES`, `ROCKETCHAT_RETRY_BASE_MS`,
+  `ROCKETCHAT_RETRY_WINDOW_MS`). The same customer's later messages wait behind it;
+  other customers are not held. The customer is told once per outage that the message
+  will be delivered later. Another kind of error, or the end of the window, gives one
+  "system unavailable" notice and the message is dropped, with a log line. This covers
+  text, edits, captions and file uploads; the AI is asked only once per message, and its
+  answer reaches the customer without waiting.
+  - Telegram polling keeps the update offset below the waiting update, so Telegram still
+    holds the message if the bridge restarts. Updates handled behind it are listed in
+    `*.tgoffset` so they are not processed twice.
+  - The Telegram webhook answers `500` until the message is delivered.
+  - Messenger and Zalo webhooks are answered `200` at once; the message waits in the
+    customer's queue and is also saved until it has been handled (see below).
+- Waiting messages survive a restart. They are saved with the customer's mapping entry
+  (`mapping.json`, or the SQLite database), so there is nothing extra to set up:
+  - Agent messages: which message waits, its room, the attempt count and start time,
+    and how many text parts or which files already arrived. The order, the retry window
+    (time while the bridge was off counts) and the resume point carry on. The message
+    itself is read from Rocket.Chat again; its text is not saved.
+  - Messenger and Zalo customer messages: every message not yet handled, with its text
+    or the attachment's type, URL, name and coordinates (never the file), its dedupe
+    key and the steps already done, so an AI answer or a notice is not sent again. They
+    are queued again at startup, in order, before new webhooks, with a new retry window
+    and without counting against the rate limit. At most 50 per customer are saved;
+    beyond that the oldest is left out, with a log line (the running bridge still
+    delivers it). They are removed as soon as they are handled.
+- A visitor or room that Rocket.Chat no longer knows (reinstall, deleted contact) is
+  created again on the customer's next message.
 - HTTP requests share one timeout and retry policy. `GET` requests may retry network
-  errors, timeouts, `429` and `5xx`. `POST` requests are not retried by default, so
-  messages are never duplicated.
+  errors, timeouts, `429` and `5xx`. The HTTP layer does not retry `POST` requests;
+  only the message queues above send one again.
 - When Rocket.Chat answers `429`, polling pauses for the time it asks for. Telegram's
   `retry_after` is respected.
 - Tokens, passwords, authorization headers and visitor tokens are masked in the log.
@@ -678,10 +729,27 @@ voice, MP3, GIF, stickers, large files, restarts and network loss.
   and locations are not forwarded, and archives cannot be sent to Messenger.
 - Zalo is tested against the mock only.
 - One bridge instance: the mapping and the queues are not shared between processes.
-- An agent message that keeps failing is dropped after 3 attempts, and polling reads
-  only the latest 20 messages of a room.
-- After switching to a new Rocket.Chat, delete the old mapping: saved visitors and
-  rooms do not exist there.
+- While a Telegram message waits, polling sees only the 100 oldest unhandled updates.
+- Only the 50 newest unhandled Messenger or Zalo messages of a customer survive a
+  restart. An attachment is downloaded again from the saved platform URL, which can
+  expire; the customer and the agent are then told it failed.
+- If the bridge stops in the middle of sending something, that one step can be repeated
+  after the restart.
+- Saved messages are resumed only once the bridge has started: with username and
+  password login it exits while Rocket.Chat is unreachable (they stay saved).
+- If Rocket.Chat accepted a customer message or file but the answer was lost
+  (timeout), the retry posts it a second time.
+- A waiting message that needs a new room (the old one was closed) is dropped with a
+  notice if no agent is online when Rocket.Chat returns.
+- An unsupported-content line for the agent (location, sticker, link) also waits, but
+  media downloads that fail on the platform side are not retried this way.
+- Polling reads the latest 100 messages of a room.
+- A Telegram update that keeps failing for another reason than an unavailable
+  Rocket.Chat is skipped after `TELEGRAM_MAX_UPDATE_RETRIES` attempts, with polling and
+  with the webhook.
+- Telegram polling fetches the next batch only when the current one is finished, so a
+  slow AI answer or file still delays messages that arrive after it was fetched.
+- Documents uploaded for the AI are kept until you delete them.
 - The AI finds documents by keywords, not by meaning.
 
 ## Project layout
@@ -704,6 +772,7 @@ src/
     telegram.js               Documents, media, unsupported types
     facebook.js, zalo.js      Attachments
     queue.js                  Per-customer queue and dedupe behind the webhooks
+    webhookMessages.js        Saved Messenger/Zalo messages, resumed at startup
     pollTelegram.js           Telegram polling loop
   outbound/                 Agent -> customer
     deliverAgentMessages.js   Delivery with retries and dedupe (polling and webhook)
@@ -719,7 +788,7 @@ src/
     rocketchat.js             Livechat API client
     rcWebhook.js              Omnichannel webhook receiver, fallback polling pace
     pollScheduler.js          Fair polling across rooms, urgent rooms first
-  core/                     mapping, mappingStore, keyedQueue, rateLimiter, deliveryErrors,
+  core/                     mapping, mappingStore, agentWaiting, deliveryRetries, inboundRetries, keyedQueue, rateLimiter, deliveryErrors,
                             customerNames, metrics, textFormat
   lib/                      httpClient, logger, debugDump
   media/                    Download, classify and convert media

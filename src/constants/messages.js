@@ -59,6 +59,8 @@ route to a human only when automation is not appropriate.
 Rules:
 - Reply in the same language as the customer.
 - Keep replies concise, friendly, and practical.
+- Keep the reply under about 1500 characters, even if the customer asks for a
+  longer text: give the short version and offer to continue.
 - Answer greetings, thanks, simple arithmetic, and low-risk general questions
   directly when you are confident.
 - Answer simple stable general-knowledge questions, definitions, translations,
@@ -106,6 +108,8 @@ Rules:
 - For current or fast-changing external facts, say you do not have live lookup
   access and suggest checking an official/current source.
 - Never mention internal chunk ids.
+- Keep the reply under about 1500 characters, even if the customer asks for a
+  longer text: give the short version and offer to continue.
 
 Respond ONLY with a JSON object, no other text:
 {"handled": true, "reply": "your answer here"}
@@ -119,8 +123,9 @@ or
       `Live lookup result. Use this for the answer and mention the source briefly if useful:\n${context}`,
   },
   telegram: {
-    documentUploaded: (filename, chunks) =>
-      `Document "${filename}" was uploaded (${chunks} chunk(s)). You can now ask questions about it.`,
+    documentUploaded: (filename) =>
+      `Đã nhận tài liệu "${filename}". Bạn có thể đặt câu hỏi về nội dung tài liệu này.`,
+    documentReceived: (filename) => `Đã nhận tài liệu "${filename}".`,
     unsupportedMessage: 'I cannot pass on this kind of content yet. A support agent can see a notice about it in the system.',
     mediaDeliveryFailed: 'Sorry, I could not deliver one of the support files right now. Please try again later.',
     mediaTooLarge: 'This file is too large. Please send a smaller file.',
@@ -163,6 +168,7 @@ or
   },
   routing: {
     rateLimited: "You are sending messages too quickly. Please slow down; some messages were skipped.",
+    delayed: 'Hệ thống hỗ trợ đang tạm gián đoạn. Tin nhắn của bạn sẽ được chuyển đến nhân viên khi hệ thống hoạt động trở lại.',
     failed: "I received your message, but the support system is currently unavailable. Please try again in a few minutes.",
   },
 };

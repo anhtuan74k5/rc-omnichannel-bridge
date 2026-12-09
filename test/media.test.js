@@ -1,5 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+// Retry pauses are covered by delivery-retries.test.js.
+process.env.ROCKETCHAT_RETRY_BASE_MS = '0';
+process.env.ROCKETCHAT_RETRY_WINDOW_MS = '0';
 
 const { classifyMime } = require('../src/media/mime');
 
@@ -24,7 +27,7 @@ test('classifyMime classifies supported media and fallbacks', () => {
   }
 });
 
-function response(ok = true, status = 200, body = { ok: true }) {
+function response(_ok = true,status = 200, body = { ok: true }) {
   return new Response(JSON.stringify(body), {
     status,
     headers: { 'content-type': 'application/json' },

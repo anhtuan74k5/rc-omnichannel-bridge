@@ -1,13 +1,13 @@
 /**
- * Incoming Facebook attachments -> Rocket.Chat, and the per-customer task queue.
+ * Incoming Facebook attachments -> Rocket.Chat.
  */
 
 const rocketchat = require('../rocketchat/rocketchat');
 const facebook = require('../platforms/facebook');
 const { CHANNELS, ENV } = require('../constants/config');
 const { MESSAGES } = require('../constants/messages');
+const inbound = require('../core/inboundRetries');
 const { downloadFacebookAttachment, isFacebookFileTooLarge } = require('../media/facebookFiles');
-const { enqueueInboundTask } = require('./queue');
 const { ensureRocketChatRoom } = require('./rocketchatRoom');
 const { relayMediaToRocketChat } = require('./mediaPipeline');
 
@@ -43,6 +43,7 @@ async function handleFacebookAttachment(psid, attachment) {
       return;
     }
   } catch (err) {
+    await inbound.keepForRetry(err, () => facebook.sendMessage(psid, MESSAGES.routing.delayed));
     console.error(`[facebook] Failed to log ${type} from ${psid}:`, err.message);
     return;
   }
@@ -66,8 +67,4 @@ async function handleFacebookAttachment(psid, attachment) {
   });
 }
 
-/** Queue one Facebook message part (see inbound/queue.js). */
-const enqueueFacebookTask = (psid, dedupeKey, task) =>
-  enqueueInboundTask(CHANNELS.facebook, psid, dedupeKey, task);
-
-module.exports = { handleFacebookAttachment, enqueueFacebookTask };
+module.exports = { handleFacebookAttachment };

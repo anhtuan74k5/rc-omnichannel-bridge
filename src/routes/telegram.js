@@ -18,7 +18,7 @@ router.post('/webhook/telegram', async (req, res) => {
   if (rejection) return res.sendStatus(rejection);
   if (ragDb.enabled && !ENV.telegramWebhookSecret) return res.sendStatus(503);
   try {
-    await telegram.handleWebhook(req.body, async (chatId, text, meta) => {
+    await telegram.handleWebhookUpdate(req.body, async (chatId, text, meta) => {
       await forwardToRocketChat('telegram', chatId, `TG ${chatId}`, text, meta);
     }, handleTelegramDocument, handleUnsupportedTelegramMessage, handleTelegramMedia);
     res.sendStatus(200);

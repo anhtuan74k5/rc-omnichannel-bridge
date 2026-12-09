@@ -199,11 +199,17 @@ async function postTextPart(psid, text, tagged) {
 }
 
 /** Send text verbatim, split into parts of at most 2000 characters, in order. */
-async function sendMessage(psid, text) {
+async function sendMessage(psid, text, { skipParts = 0 } = {}) {
   assertToken();
+  const parts = splitByUtf16(String(text || ''), MESSENGER_TEXT_LIMIT);
   let last = null;
-  for (const part of splitByUtf16(String(text || ''), MESSENGER_TEXT_LIMIT)) {
-    last = await sendTextPart(psid, part);
+  for (let i = skipParts; i < parts.length; i += 1) {
+    try {
+      last = await sendTextPart(psid, parts[i]);
+    } catch (error) {
+      error.partsSent = i;
+      throw error;
+    }
   }
   log.info('[facebook] Message sent', { psid, type: 'text' });
   return last;
@@ -213,10 +219,10 @@ async function sendMessage(psid, text) {
  * Send an agent's Rocket.Chat message: Markdown markers are removed (Messenger
  * has no formatting), timestamps become readable dates, long text is split.
  */
-async function sendAgentMessage(psid, text, { timeZone } = {}) {
+async function sendAgentMessage(psid, text, { timeZone, skipParts } = {}) {
   const plain = rcMarkdownToPlainText(text, { timeOptions: { timeZone } });
   if (!plain.trim()) return null;
-  return sendMessage(psid, plain);
+  return sendMessage(psid, plain, { skipParts });
 }
 
 /** Map the bridge's media kind to a Messenger attachment type. */

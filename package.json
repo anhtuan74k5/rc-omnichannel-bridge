@@ -11,6 +11,7 @@
     "tg:set-webhook": "node src/platforms/telegram.js --set-webhook",
     "fb:check": "node scripts/fb-check.js",
     "rag:migrate": "node scripts/rag-migrate.js",
+    "demo:check": "node scripts/demo-check.js",
     "lint": "eslint ."
   },
   "keywords": [

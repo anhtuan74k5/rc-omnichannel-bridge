@@ -50,7 +50,11 @@ function isPermanentDownloadError(error) {
 }
 
 async function downloadRocketChatFile(urlOrPath) {
-  const { authToken, userId } = await loginAgent();
+  // The login's HTTP status is not passed on: delivery would read it as the
+  // platform refusing the file and drop it.
+  const { authToken, userId } = await loginAgent().catch((error) => {
+    throw createError(ERRORS.rocketchat.fileDownloadFailed(`login ${error.status || error.message}`), 'ROCKETCHAT_FILE_DOWNLOAD_FAILED');
+  });
   const response = await fetchRocketChatFile(resolveUrl(urlOrPath), {
     [HEADERS.authToken]: authToken,
     [HEADERS.userId]: userId,

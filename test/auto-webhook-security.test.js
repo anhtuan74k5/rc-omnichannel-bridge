@@ -46,7 +46,6 @@ const {
 } = require('../src/media/facebookFiles');
 
 const SECRET = process.env.FB_APP_SECRET;
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const state = { room: [], uploads: [], toCustomer: [] };
 const saved = {

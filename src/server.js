@@ -13,9 +13,10 @@ const ragWorker = require('./knowledge/rag/worker');
 const { statusMessage } = require('./knowledge/rag/answers');
 const { ENV } = require('./constants/config');
 const { app } = require('./app');
-const { facebookQueue, rcWebhook } = require('./runtime');
+const { facebookQueue, agentDeliveryQueue, rcWebhook } = require('./runtime');
 const { pollAgentMessages } = require('./outbound/pollAgentMessages');
 const { pollTelegramUpdates } = require('./inbound/pollTelegram');
+const { resumePendingInbound } = require('./inbound/webhookMessages');
 
 const PORT = ENV.port;
 const POLL_INTERVAL_MS = ENV.rocketChatPollIntervalMs;
@@ -61,6 +62,9 @@ async function start() {
     ? ragWorker.start((chatId, status, filename) => telegram.sendMessage(chatId, statusMessage(status, filename)))
     : () => {};
 
+  // Messages saved before the last stop go first, ahead of new webhooks.
+  resumePendingInbound();
+
   // Start the polling loop.
   setInterval(pollAgentMessages, POLL_INTERVAL_MS);
   console.log(`[startup] Polling loop started (every ${POLL_INTERVAL_MS / 1000}s).`);
@@ -102,8 +106,8 @@ async function start() {
     stopRagWorker();
     console.log(`[shutdown] ${signal} received; draining ${facebookQueue.size()} queued task(s).`);
     server.close();
-    const drained = await facebookQueue.idle(10000);
-    if (!drained) console.warn('[shutdown] Timed out; some queued tasks were dropped.');
+    const drained = (await Promise.all([facebookQueue.idle(10000), agentDeliveryQueue.idle(10000)])).every(Boolean);
+    if (!drained) console.warn('[shutdown] Timed out; waiting messages are saved and resume on the next start.');
     process.exit(0);
   };
   process.once('SIGINT', () => shutdown('SIGINT'));

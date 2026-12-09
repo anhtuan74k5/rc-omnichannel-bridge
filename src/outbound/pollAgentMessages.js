@@ -34,18 +34,26 @@ async function pollAgentMessages() {
   );
 
   for (const entry of entries) {
+    // The pair this poll is about; the customer may move on while it runs.
+    const { roomId, visitorToken } = entry;
+    if (!roomId || !visitorToken) continue;
+    const fetchedAt = Date.now();
     try {
       pollScheduler.markPolled(entry);
       const newMessages = await rocketchat.pollNewAgentMessages(
-        entry.roomId,
-        entry.visitorToken,
+        roomId,
+        visitorToken,
         entry.lastMessageTimestamp,
         entry.processedMessageIds || []
       );
 
-      await deliverAgentMessages(entry, newMessages);
+      await deliverAgentMessages(entry, newMessages, newMessages.closed, { complete: true, roomId, fetchedAt });
     } catch (err) {
-      console.error(`[poll] Error polling room ${entry.roomId}:`, err.message);
+      console.error(`[poll] Error polling room ${roomId}:`, err.message);
+      if (rocketchat.isUnknownVisitorError(err) || rocketchat.isUnknownRoomError(err)) {
+        // Rocket.Chat no longer has it: stop polling; the next message creates a new one.
+        rocketchat.forgetStaleConversation(entry, err, { roomId, visitorToken });
+      }
       if (err.status === 429) {
         // The room was refused, not served: keep it first in line for next time.
         pollScheduler.release(entry);

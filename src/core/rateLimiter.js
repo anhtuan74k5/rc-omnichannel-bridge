@@ -9,9 +9,10 @@ function createRateLimiter({ limit = 20, windowMs = 60000, now = Date.now } = {}
   const hits = new Map(); // key -> { times: number[], notified: boolean }
   let limitedTotal = 0;
 
-  function check(key) {
+  /** `at`: when the message was sent, if it is only being read now. */
+  function check(key, at) {
     if (!(limit > 0)) return { allowed: true, notify: false };
-    const t = now();
+    const t = at || now();
     const state = hits.get(key) || { times: [], notified: false };
     state.times = state.times.filter((time) => t - time < windowMs);
     if (state.times.length >= limit) {

@@ -6,6 +6,7 @@ const rocketchat = require('../rocketchat/rocketchat');
 const zalo = require('../platforms/zalo');
 const { CHANNELS, ENV } = require('../constants/config');
 const { MESSAGES } = require('../constants/messages');
+const inbound = require('../core/inboundRetries');
 const { downloadZaloMedia, isZaloFileTooLarge } = require('../media/zaloFiles');
 const { ensureRocketChatRoom } = require('./rocketchatRoom');
 const { relayMediaToRocketChat } = require('./mediaPipeline');
@@ -33,6 +34,7 @@ async function handleZaloAttachment(userId, attachment) {
       const { visitorToken, roomId } = await ensureRocketChatRoom(CHANNELS.zalo, userId, roomName);
       await rocketchat.sendMessageToRocketChat(visitorToken, roomId, describe(type, payload));
     } catch (err) {
+      await inbound.keepForRetry(err, () => zalo.sendMessage(userId, MESSAGES.routing.delayed));
       console.error(`[zalo] Failed to log ${type} from ${userId}:`, err.message);
     }
     return;

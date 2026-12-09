@@ -309,6 +309,61 @@ async function scenarios() {
     assert(sent, 'reply not sent');
   });
 
+  const telegramText = (updateId, chat, text) => tgPost({ update_id: updateId, message: {
+    message_id: updateId, date: Math.floor(Date.now() / 1000), chat: { id: chat, type: 'private' },
+    from: { id: chat, first_name: 'Stale', last_name: String(chat) }, text } });
+  const findMessage = (text) => mongo(`db.rocketchat_message.findOne({ msg: ${JSON.stringify(text)} }, { rid: 1 })`);
+  const roomToken = (rid) => mongo(`db.rocketchat_room.findOne({ _id: ${JSON.stringify(rid)} }, { 'v.token': 1 })`).v.token;
+
+  await check('A redelivered Telegram update reaches the room once', async () => {
+    await telegramText(9100, 800001, 'chi mot lan');
+    await telegramText(9100, 800001, 'chi mot lan');
+    await sleep(2000);
+    const count = mongo("db.rocketchat_message.countDocuments({ msg: 'chi mot lan' })");
+    assert(count === 1, `${count} copies`);
+  });
+
+  await check('A visitor deleted from Rocket.Chat is created again (text, then file)', async () => {
+    const forget = (token) => mongo(`db.rocketchat_livechat_visitor.deleteMany({ token: ${JSON.stringify(token)} })`);
+    const first = await waitFor(() => findMessage('chi mot lan'));
+    const oldToken = roomToken(first.rid);
+    forget(oldToken);
+    await telegramText(9101, 800001, 'sau khi mat visitor');
+    const second = await waitFor(() => findMessage('sau khi mat visitor'));
+    assert(second && second.rid !== first.rid, 'text did not reach a new room');
+    const newToken = roomToken(second.rid);
+    assert(newToken !== oldToken, 'token unchanged');
+
+    forget(newToken);
+    await tgPost({ update_id: 9102, message: { message_id: 9102, date: Math.floor(Date.now() / 1000),
+      chat: { id: 800001, type: 'private' }, from: { id: 800001, first_name: 'Stale' },
+      document: { file_id: 'F2', file_unique_id: 'U2', file_name: 'after.bin', file_size: 10 } } });
+    const file = await waitFor(() => mongo("db.rocketchat_message.findOne({ 'file.name': 'after.bin' }, { rid: 1 })"));
+    assert(file && file.rid !== second.rid, 'file did not reach a new room');
+  });
+
+  await check('A quoted agent reply reaches the customer without the internal link', async () => {
+    await rc('POST', 'chat.sendMessage', { message: { rid: tgRoom._id, msg: `[ ](${RC}/live/x?msg=abc) tra loi trich dan` } });
+    const sent = await waitFor(async () => (await sendsTo('sendMessage')).find((r) => r.json.includes('tra loi trich dan')));
+    assert(sent && !sent.json.includes('msg=abc'), 'link was sent');
+  });
+
+  await check('Polling returns more than 20 messages', async () => {
+    const admin = (await fetch(`${RC}/api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ user: 'admin', password: env.RC_ADMIN_PASSWORD }) }).then((r) => r.json())).data;
+    const set = await fetch(`${RC}/api/v1/settings/API_Enable_Rate_Limiter`, { method: 'POST', body: JSON.stringify({ value: false }),
+      headers: { 'Content-Type': 'application/json', 'X-Auth-Token': admin.authToken, 'X-User-Id': admin.userId } });
+    assert(set.ok, `could not turn off the rate limiter (${set.status})`);
+    await sleep(2000);
+    for (let i = 0; i < 30; i += 1) await rc('POST', 'chat.sendMessage', { message: { rid: tgRoom._id, msg: `lich su ${i}` } });
+    const script = `require('./src/rocketchat/rocketchat').pollNewAgentMessages('${tgRoom._id}','${roomToken(tgRoom._id)}',0,[])`
+      + ".then((m)=>console.log('COUNT='+m.filter((x)=>/^lich su /.test(x.msg)).length))";
+    const out = execFileSync('docker', ['exec', '-e', `ROCKETCHAT_AGENT_USERNAME=${env.ROCKETCHAT_AGENT_USERNAME}`,
+      `${project}-bridge-1`, 'node', '-e', script]).toString();
+    const count = Number((out.match(/COUNT=(\d+)/) || [])[1]);
+    assert(count === 30, `got ${count} of 30`);
+  });
+
   await check('Mapping is stored in SQLite', async () => {
     execFileSync('docker', ['exec', `${project}-bridge-1`, 'test', '-s', '/app/data/mapping.db']);
   });
