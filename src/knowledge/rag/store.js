@@ -196,10 +196,11 @@ async function retrieve(owner, question, focused) {
   const words = [...new Set(tokenize(query))].slice(0, 32).join(' | ');
   const requestedPage = /^\s*(?:trang|page)\s+(\d{1,5})\b/i.exec(normalizeForIntent(query));
   const page = focused && requestedPage ? Number(requestedPage[1]) : null;
-  const queryVector = page ? null : await embeddings.embed([query]).then(([vector]) => vector).catch(() => {
-    console.warn('[rag] Query embedding failed; using keywords.');
-    return null;
-  });
+  const queryVector = page ? null : await embeddings.embed([query], { timeoutMs: embeddings.queryTimeoutMs })
+    .then(([vector]) => vector).catch(() => {
+      console.warn('[rag] Query embedding failed; using keywords.');
+      return null;
+    });
   const { rows } = await db.transaction((client) => client.query(`
     WITH eligible AS (
       SELECT id, filename, owner_key, updated_at FROM rag.documents

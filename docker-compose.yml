@@ -142,6 +142,36 @@ services:
       - telegram_files:/var/lib/telegram-bot-api
     logging: *logging
 
+  # Optional (--profile rag-ollama): self-hosted Ollama for RAG embeddings (default: bge-m3).
+  # In .env, set:
+  #   RAG_EMBEDDING_BASE_URL=http://ollama:11434/v1
+  #   RAG_EMBEDDING_MODEL=bge-m3
+  ollama:
+    image: docker.io/ollama/ollama:${OLLAMA_VERSION:-latest}
+    profiles: ["rag-ollama"]
+    restart: unless-stopped
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    logging: *logging
+
+  # One-shot (--profile rag-ollama): pulls the configured embedding model into ollama_data.
+  ollama-pull:
+    image: docker.io/ollama/ollama:${OLLAMA_VERSION:-latest}
+    profiles: ["rag-ollama"]
+    restart: "no"
+    depends_on:
+      ollama: { condition: service_healthy }
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+    entrypoint: ["ollama", "pull", "${RAG_EMBEDDING_MODEL:-bge-m3}"]
+    logging: *logging
+
   # VPS only: HTTPS with an automatic Let's Encrypt certificate.
   caddy:
     image: docker.io/caddy:${CADDY_VERSION:-2.10-alpine}
@@ -165,5 +195,6 @@ volumes:
   mongodb_data:
   bridge_data:
   telegram_files:
+  ollama_data:
   caddy_data:
   caddy_config:

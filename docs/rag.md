@@ -39,6 +39,46 @@ npm run rag:migrate
    embedding model for questions and documents. Use separate credentials for
    `AI_*`, which control DeepSeek or the configured chat model. Keep
    `RAG_MIGRATION_DATABASE_URL` out of the deployed bridge environment.
+
+### Embedding with Ollama (`bge-m3`)
+
+`bge-m3` supports Vietnamese and English and works through Ollama's
+OpenAI-compatible `/v1/embeddings` endpoint (no API key needed, ~1.5 GB RAM).
+
+- **Local (`npm start`):** install [Ollama](https://ollama.com), pull the model,
+  and point `.env` at localhost:
+
+  ```powershell
+  ollama pull bge-m3
+  ```
+
+  ```env
+  RAG_EMBEDDING_BASE_URL=http://127.0.0.1:11434/v1
+  RAG_EMBEDDING_MODEL=bge-m3
+  RAG_EMBEDDING_API_KEY=
+  ```
+
+- **Docker Compose:** enable the `rag-ollama` profile, which runs Ollama and
+  automatically pulls `RAG_EMBEDDING_MODEL` into the `ollama_data` volume:
+
+  ```env
+  RAG_EMBEDDING_BASE_URL=http://ollama:11434/v1
+  RAG_EMBEDDING_MODEL=bge-m3
+  RAG_EMBEDDING_API_KEY=
+  ```
+
+  ```powershell
+  docker compose --profile rag-ollama up -d --build
+  ```
+
+Plain HTTP is allowed for `localhost`, `127.0.0.1`, `[::1]`, `ollama`, and
+`host.docker.internal` (set `RAG_EMBEDDING_ALLOW_HTTP=true` for another private
+internal hostname). On CPU machines, you can tune `RAG_EMBEDDING_BATCH_SIZE`
+(default `16`), `RAG_EMBEDDING_TIMEOUT_MS` (default `60000` for indexing), and
+`RAG_EMBEDDING_QUERY_TIMEOUT_MS` (default `15000` for live queries). Changing
+either `RAG_EMBEDDING_BASE_URL` or `RAG_EMBEDDING_MODEL` changes the embedding
+profile, so run `POST /documents/:id/reindex` for existing documents afterwards.
+
 6. Set `AI_ENABLED=true` and `RAG_ENABLED=true`. For Telegram polling, configure a
    dedicated test bot and ensure one bridge consumes its updates. For Telegram
    webhooks, set and register `TELEGRAM_WEBHOOK_SECRET`. Messenger webhooks
