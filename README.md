@@ -750,14 +750,17 @@ voice, MP3, GIF, stickers, large files, restarts and network loss.
 - Telegram polling fetches the next batch only when the current one is finished, so a
   slow AI answer or file still delays messages that arrive after it was fetched.
 - Documents uploaded for the AI are kept until you delete them.
-- The AI finds documents by keywords, not by meaning.
+- With `RAG_ENABLED=false` (local document store), the AI finds documents by
+  keywords, not by meaning. Enable Cloud RAG (`RAG_ENABLED=true`, see
+  [docs/rag.md](docs/rag.md)) for hybrid keyword + semantic (`pgvector` + `bge-m3`)
+  retrieval with page citations.
 
 ## Project layout
 
 ```text
 index.js                    Entry point (npm start): loads .env, calls start(), re-exports for tests
 Dockerfile                  Bridge image (node:22-alpine, non-root, HEALTHCHECK)
-docker-compose.yml          MongoDB + NATS + Rocket.Chat + rc-setup + bridge (+ caddy)
+docker-compose.yml          MongoDB + NATS + Rocket.Chat + rc-setup + bridge (+ caddy, ollama)
 deploy/Caddyfile            HTTPS and public routing on a server
 src/
   app.js                    Express app, body parsers, error handler
@@ -793,9 +796,11 @@ src/
   lib/                      httpClient, logger, debugDump
   media/                    Download, classify and convert media
   constants/                Configuration, messages, errors
-  knowledge/                ai.js, documents.js, liveLookup.js, prompt.md
+  knowledge/                ai.js, documents.js, liveLookup.js, rag/ (Cloud RAG), prompt.md
 scripts/
   rc-bootstrap.js           rc-setup: prepares a fresh Rocket.Chat
+  rag-migrate.js            npm run rag:migrate (PostgreSQL/pgvector schema migrations)
+  demo-check.js             npm run demo:check (pre-demo read-only health check)
   e2e/mock-platforms.js     Mock Graph, Telegram and Zalo APIs with fault injection
   e2e/compose-e2e.js        npm run test:e2e
   fb-check.js               npm run fb:check (checks the Facebook settings in .env without printing secrets)

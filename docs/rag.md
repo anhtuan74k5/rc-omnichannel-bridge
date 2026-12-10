@@ -7,9 +7,11 @@ Telegram, Messenger and Zalo in that namespace. Private document uploads and
 queries are enabled for direct Telegram chats and scoped by bot ID and chat ID.
 The bridge validates authorization before it retrieves excerpts for DeepSeek.
 In a private Telegram chat, a file upload or an explicit choice by filename sets
-the active document for the current WeTeams room. Follow-ups such as “this file”
+the active document for the current Rocket.Chat room. Follow-ups such as “this file”
 or “page 2” use that room's selection. A new room starts with no active document.
-The same Telegram user can still choose an earlier private document by filename.
+The same Telegram user can still choose an earlier private document by filename,
+or type `/files` (or `/docs`) to list their uploaded private documents and see
+which one is currently selected in the room.
 
 ## Provisioning
 
@@ -130,8 +132,9 @@ approved for those services for the first run.
 
 Send a text PDF in a private Telegram chat, wait for the ready message, then ask
 a question phrased differently from the file. Verify the answer cites the correct
-page in Telegram and WeTeams. Repeat with another Telegram user and check that
-only the shared source is available to that user. Close the WeTeams room and
+page in Telegram and Rocket.Chat. Send `/files` to confirm the document appears as
+ready and active for the current room. Repeat with another Telegram user and check that
+only the shared source is available to that user. Close the Rocket.Chat room and
 check that “this file” in the next room prompts for a file or filename. Name the
 previous file to resume asking about it. Try a question without enough
 evidence and verify the existing staff handoff. Test replacement and deletion
