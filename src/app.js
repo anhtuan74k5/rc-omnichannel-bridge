@@ -18,6 +18,7 @@ app.use(require('./routes/zalo'));
 app.use(require('./routes/rocketchat'));
 app.use(require('./routes/health'));
 app.use(require('./routes/documents'));
+app.use(require('./routes/adminDocuments'));
 
 // Malformed or oversized request bodies: a short JSON answer, never a stack trace.
 app.use((err, req, res, next) => {
