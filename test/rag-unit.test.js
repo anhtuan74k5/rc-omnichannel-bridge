@@ -26,11 +26,43 @@ test('rag store helpers: owner scoping, file extensions and file reference detec
     assert.equal(ragStore.supports(name), false, name);
   }
 
-  for (const q of ['Tóm tắt file này', 'summarize', 'Trang 2 nói gì?', 'page 5 details', 'file tôi vừa gửi']) {
+  for (const q of [
+    'Tóm tắt file này',
+    'summarize',
+    'Trang 2 nói gì?',
+    'Cho mình xem trang 2',
+    'Nội dung ở page 12 là gì?',
+    'page 5 details',
+    'file tôi vừa gửi',
+  ]) {
     assert.equal(ragStore.refersToFile(q), true, q);
   }
   for (const q of ['Xin chào shop', 'Giờ mở cửa mấy giờ?']) {
     assert.equal(ragStore.refersToFile(q), false, q);
+  }
+
+  assert.equal(ragStore.extractRequestedPage('Trang 2 nói gì?'), 2);
+  assert.equal(ragStore.extractRequestedPage('Cho mình xem trang 2'), 2);
+  assert.equal(ragStore.extractRequestedPage('Nội dung ở page 12 là gì?'), 12);
+  assert.equal(ragStore.extractRequestedPage('Xin chào shop'), null);
+});
+
+test('rag store: maxSemanticDistance defaults to 0.55 and validates RAG_MAX_DISTANCE bounds', (t) => {
+  const prev = process.env.RAG_MAX_DISTANCE;
+  t.after(() => {
+    if (prev === undefined) delete process.env.RAG_MAX_DISTANCE;
+    else process.env.RAG_MAX_DISTANCE = prev;
+  });
+
+  delete process.env.RAG_MAX_DISTANCE;
+  assert.equal(ragStore.maxSemanticDistance(), 0.55);
+
+  process.env.RAG_MAX_DISTANCE = '0.68';
+  assert.equal(ragStore.maxSemanticDistance(), 0.68);
+
+  for (const invalid of ['0', '-0.5', '2.5', 'not-a-number', '']) {
+    process.env.RAG_MAX_DISTANCE = invalid;
+    assert.equal(ragStore.maxSemanticDistance(), 0.55, `invalid value: ${invalid}`);
   }
 });
 
@@ -110,6 +142,33 @@ test('rag answers: prepare differentiates missing-file prompt between Telegram p
   });
   assert.doesNotMatch(fbReply.directReply, /gửi file/u);
   assert.match(fbReply.directReply, /tên tài liệu/u);
+});
+
+test('rag answers: prepare injects runtimeContext as system message while keeping JSON user payload last', async (t) => {
+  const wasEnabled = ragDb.enabled;
+  ragDb.enabled = true;
+  t.after(() => { ragDb.enabled = wasEnabled; });
+  t.mock.method(ragStore, 'currentDocument', async () => undefined);
+  t.mock.method(ragStore, 'retrieve', async () => [{ filename: 'faq.txt', page: null, text: 'Hotline 1900.' }]);
+
+  const prepared = await ragAnswers.prepare('Hôm nay là thứ mấy?', {
+    platform: 'telegram',
+    platformUserId: 101,
+    privateChat: true,
+    roomId: 'r1',
+    runtimeContext: 'Current server date and time: Thứ Sáu\nServer timezone: Asia/Ho_Chi_Minh',
+  });
+
+  assert.equal(prepared.messages.length, 3);
+  assert.deepEqual(prepared.messages[1], {
+    role: 'system',
+    content: 'Current server date and time: Thứ Sáu\nServer timezone: Asia/Ho_Chi_Minh',
+  });
+  const payload = JSON.parse(prepared.messages.at(-1).content);
+  assert.equal(payload.question, 'Hôm nay là thứ mấy?');
+  assert.equal(payload.selectedDocument, null);
+  assert.equal(payload.excerpts.length, 1);
+  assert.equal(payload.excerpts[0].filename, 'faq.txt');
 });
 
 test('demo-check evaluateRag validates configuration, Ollama container and model availability', () => {

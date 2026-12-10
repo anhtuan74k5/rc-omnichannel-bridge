@@ -23,10 +23,13 @@ const mapping = require('../src/core/mapping');
 const rocketchat = require('../src/rocketchat/rocketchat');
 const telegram = require('../src/platforms/telegram');
 const ai = require('../src/knowledge/ai');
+const liveLookup = require('../src/knowledge/liveLookup');
+const ragDb = require('../src/knowledge/rag/db');
 const ragStore = require('../src/knowledge/rag/store');
 const ragWorker = require('../src/knowledge/rag/worker');
 const inbound = require('../src/core/inboundRetries');
 const { forwardToRocketChat } = require('../src/inbound/forwardToRocketChat');
+const { handleTelegramDocument } = require('../src/inbound/telegram');
 
 test.before(() => mapping.load());
 test.after(() => {
@@ -107,7 +110,6 @@ test('useRoomFocus waits for Rocket.Chat recovery instead of caching an unfocuse
 });
 
 test('ragWorker.start stop() waits for an in-flight job before resolving', async (t) => {
-  const ragDb = require('../src/knowledge/rag/db');
   let releaseJob;
   let jobFinished = false;
   t.mock.method(ragDb, 'query', async () => {
@@ -124,4 +126,103 @@ test('ragWorker.start stop() waits for an in-flight job before resolving', async
   const drained = await stopPromise;
   assert.equal(drained, true);
   assert.equal(jobFinished, true);
+});
+
+test('askAI: static replies require slash commands and liveLookup stays disabled by default', async (t) => {
+  const prevLive = process.env.AI_LIVE_LOOKUP;
+  delete process.env.AI_LIVE_LOOKUP;
+  t.after(() => {
+    if (prevLive === undefined) delete process.env.AI_LIVE_LOOKUP;
+    else process.env.AI_LIVE_LOOKUP = prevLive;
+  });
+
+  let fetchCalls = 0;
+  let liveLookupCalls = 0;
+  t.mock.method(liveLookup, 'getLiveContext', async () => {
+    liveLookupCalls += 1;
+    return { directReply: 'Open-Meteo weather' };
+  });
+  t.mock.method(global, 'fetch', async () => {
+    fetchCalls += 1;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ handled: true, reply: 'AI response' }) } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+
+  const startRes = await ai.askAI('/start');
+  assert.equal(startRes.handled, true);
+  assert.match(startRes.reply, /Xin chào/u);
+
+  const helpRes = await ai.askAI('/help@demo_bot');
+  assert.equal(helpRes.handled, true);
+  assert.match(helpRes.reply, /\/files/);
+  assert.match(helpRes.reply, /\/bot/);
+  assert.equal(fetchCalls, 0);
+
+  for (const text of ['help', 'start', 'Nhiệt độ bảo quản sản phẩm là bao nhiêu?']) {
+    const res = await ai.askAI(text);
+    assert.deepEqual(res, { handled: true, reply: 'AI response' });
+  }
+  assert.equal(fetchCalls, 3);
+  assert.equal(liveLookupCalls, 0);
+});
+
+test('askAI: non-JSON HTTP error body throws clean HTTP status error instead of SyntaxError', async (t) => {
+  t.mock.method(global, 'fetch', async () => new Response('<html>Bad Gateway</html>', {
+    status: 502,
+    headers: { 'Content-Type': 'text/html' },
+  }));
+
+  await assert.rejects(
+    () => ai.askAI('Cho mình hỏi giờ mở cửa'),
+    (err) => {
+      assert.notEqual(err.name, 'SyntaxError');
+      assert.match(err.message, /502/);
+      return true;
+    }
+  );
+});
+
+test('handleTelegramDocument suppresses Cloud RAG notify and status notice while a human agent is active', async (t) => {
+  const wasEnabled = ragDb.enabled;
+  ragDb.enabled = true;
+  t.after(() => { ragDb.enabled = wasEnabled; });
+
+  const sent = [];
+  const enqueueCalls = [];
+  t.mock.method(telegram, 'sendMessage', async (chatId, text) => sent.push({ chatId, text }));
+  t.mock.method(rocketchat, 'getOrCreateVisitor', async (_p, uid) => `visitor_${uid}`);
+  t.mock.method(rocketchat, 'getOrCreateRoom', async () => 'room-doc');
+  t.mock.method(rocketchat, 'uploadLivechatFile', async () => ({ success: true, roomId: 'room-doc' }));
+  t.mock.method(ragStore, 'enqueue', async (opts) => {
+    enqueueCalls.push(opts);
+    return { id: '11111111-1111-1111-1111-111111111111', filename: opts.filename, status: 'queued' };
+  });
+  t.mock.method(ragStore, 'rememberDocument', async () => {});
+  t.mock.method(global, 'fetch', async (url) => {
+    if (String(url).includes('/getFile')) {
+      return new Response(JSON.stringify({ ok: true, result: { file_path: 'docs/policy.txt', file_size: 12 } }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+    return new Response(Buffer.from('policy text\n'), { status: 200 });
+  });
+
+  // 1. Human agent is active: enqueue silently with notify: false and do not message customer.
+  const activeEntry = mapping.getOrCreate('telegram', '601');
+  mapping.update(activeEntry, { visitorToken: 'visitor_601', roomId: 'room-doc', agentActiveAt: Date.now() });
+  await handleTelegramDocument('601', { file_id: 'f1', file_name: 'policy.txt', mime_type: 'text/plain' }, '', { privateChat: true });
+  assert.equal(enqueueCalls.length, 1);
+  assert.equal(enqueueCalls[0].notify, false);
+  assert.equal(sent.length, 0);
+
+  // 2. AI is available: enqueue with notify: true and send indexing status message.
+  const idleEntry = mapping.getOrCreate('telegram', '602');
+  mapping.update(idleEntry, { visitorToken: 'visitor_602', roomId: 'room-doc', agentActiveAt: 0 });
+  await handleTelegramDocument('602', { file_id: 'f2', file_name: 'policy.txt', mime_type: 'text/plain' }, '', { privateChat: true });
+  assert.equal(enqueueCalls.length, 2);
+  assert.equal(enqueueCalls[1].notify, true);
+  assert.equal(sent.length, 1);
+  assert.match(sent[0].text, /Mình đang xử lý/u);
 });
