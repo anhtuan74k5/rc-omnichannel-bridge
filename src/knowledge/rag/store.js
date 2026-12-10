@@ -146,12 +146,23 @@ async function reindex(id) {
   return Boolean(rowCount);
 }
 
+function maxSemanticDistance() {
+  const value = Number(process.env.RAG_MAX_DISTANCE);
+  return Number.isFinite(value) && value > 0 && value <= 2 ? value : 0.55;
+}
+
+function extractRequestedPage(question) {
+  const match = /\b(?:trang|page)\s+(\d{1,5})\b/i.exec(normalizeForIntent(question));
+  return match ? Number(match[1]) : null;
+}
+
 function refersToFile(question) {
   const text = normalizeForIntent(question);
   return /\b(?:(?:file|tai lieu|pdf|docx) (?:nay|do)|(?:vua|moi) (?:gui|tai len|upload)|(?:this|that) (?:file|document|pdf)|(?:file|document) i (?:sent|uploaded))\b/.test(text)
     || /^(?:tom tat(?: cho (?:toi|minh))?|summari[sz]e)$/.test(text)
     || /\b(?:what does|what is|summari[sz]e|noi dung|tom tat).+\b(?:pdf|docx)\b/.test(text)
-    || /^(?:trang \d+|y thu (?:\d+|hai|ba|tu)|(?:page|point) \d+)\b/.test(text);
+    || /\b(?:trang|page)\s+\d{1,5}\b/.test(text)
+    || /^(?:y thu (?:\d+|hai|ba|tu)|point \d+)\b/.test(text);
 }
 
 async function rememberDocument(owner, roomId, documentId) {
@@ -204,10 +215,11 @@ async function currentDocument(owner, question, { roomId, documentId } = {}) {
 
 async function retrieve(owner, question, focused) {
   const topK = Math.max(1, Math.min(10, Math.trunc(ENV.documentTopK) || 4));
+  const maxDist = maxSemanticDistance();
   const query = String(question).slice(0, 4000);
   const words = [...new Set(tokenize(query))].slice(0, 32).join(' | ');
-  const requestedPage = /^\s*(?:trang|page)\s+(\d{1,5})\b/i.exec(normalizeForIntent(query));
-  const page = focused && requestedPage ? Number(requestedPage[1]) : null;
+  const requestedPage = extractRequestedPage(query);
+  const page = focused && requestedPage ? requestedPage : null;
   const queryVector = page ? null : await embeddings.embed([query], { timeoutMs: embeddings.queryTimeoutMs })
     .then(([vector]) => vector).catch(() => {
       console.warn('[rag] Query embedding failed; using keywords.');
@@ -233,20 +245,34 @@ async function retrieve(owner, question, focused) {
       FROM rag.chunks c JOIN eligible d ON d.id = c.document_id
       WHERE $5::vector IS NOT NULL AND c.embedding_profile = $6
     ), semantic AS (
-      SELECT document_id, position,
+      SELECT document_id, position, distance,
         row_number() OVER (ORDER BY distance, document_id, position) AS rank
-      FROM distances WHERE distance <= 0.55 ORDER BY rank LIMIT 40
+      FROM distances WHERE distance <= $9 ORDER BY rank LIMIT 40
     ), fused AS (
       SELECT document_id, position,
-        COALESCE(1.0/(60 + keywords.rank), 0) + COALESCE(1.0/(60 + semantic.rank), 0) AS score
+        COALESCE(1.0/(60 + keywords.rank), 0) + COALESCE(1.0/(60 + semantic.rank), 0) AS score,
+        keywords.rank IS NOT NULL AS from_keyword,
+        semantic.rank IS NOT NULL AS from_semantic,
+        semantic.distance AS distance
       FROM keywords FULL JOIN semantic USING (document_id, position)
     )
-    SELECT d.filename, c.page, c.content AS text
+    SELECT d.filename, c.page, c.content AS text, fused.from_keyword, fused.from_semantic, fused.distance
     FROM fused JOIN eligible d ON d.id = fused.document_id
     JOIN rag.chunks c USING (document_id, position)
     ORDER BY fused.score DESC, d.updated_at DESC, d.id, c.position LIMIT $7
-  `, [db.namespace, owner, focused?.id ?? null, words, queryVector, embeddings.profile, topK, page]));
-  return rows;
+  `, [db.namespace, owner, focused?.id ?? null, words, queryVector, embeddings.profile, topK, page, maxDist]));
+  const kwHits = rows.filter((r) => r.from_keyword).length;
+  const semHits = rows.filter((r) => r.from_semantic).length;
+  const semDistances = rows
+    .filter((r) => r.distance !== null && r.distance !== undefined)
+    .map((r) => Number(r.distance))
+    .filter(Number.isFinite);
+  const minDist = semDistances.length ? Math.min(...semDistances) : null;
+  console.log(
+    `[rag] Retrieve: hits=${rows.length} kw=${kwHits} sem=${semHits} focused=${Boolean(focused)}`
+    + ` page=${page ?? 'none'} maxDist=${maxDist}${minDist !== null ? ` minDist=${minDist.toFixed(3)}` : ''}`
+  );
+  return rows.map(({ filename, page: p, text }) => ({ filename, page: p, text }));
 }
 
 async function summarize(owner, focused) {
@@ -267,6 +293,6 @@ async function summarize(owner, focused) {
 }
 
 module.exports = {
-  InputError, maxFileBytes, supports, telegramOwner, notificationChat,
-  enqueue, list, remove, reindex, refersToFile, rememberDocument, focusedDocumentId, currentDocument, retrieve, summarize,
+  InputError, maxFileBytes, maxSemanticDistance, supports, telegramOwner, notificationChat,
+  extractRequestedPage, enqueue, list, remove, reindex, refersToFile, rememberDocument, focusedDocumentId, currentDocument, retrieve, summarize,
 };

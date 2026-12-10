@@ -31,19 +31,22 @@ async function indexDocumentForAi(chatId, file, options = {}) {
   if (ragDb.enabled) {
     const owner = options.privateChat && rag.telegramOwner(chatId);
     if (!owner || !rag.supports(file.filename)) return;
+    const aiAvailable = isAiAvailable(chatId);
     let result;
     try {
-      result = await rag.enqueue({ owner, ...file, notify: true });
+      result = await rag.enqueue({ owner, ...file, notify: aiAvailable });
     } catch (error) {
       console.warn('[rag] Telegram document could not be queued.');
-      const message = error instanceof rag.InputError ? error.message : MESSAGES.telegram.documentUploadFailed;
-      await telegram.sendMessage(chatId, message).catch(() => {});
+      if (aiAvailable) {
+        const message = error instanceof rag.InputError ? error.message : MESSAGES.telegram.documentUploadFailed;
+        await telegram.sendMessage(chatId, message).catch(() => {});
+      }
       return null;
     }
     await rag.rememberDocument(owner, options.roomId, result.id).catch(() => {
       console.warn('[rag] Could not remember Telegram document selection.');
     });
-    if (!options.hasCaption) {
+    if (!options.hasCaption && aiAvailable) {
       await telegram.sendMessage(chatId, statusMessage(result.status, result.filename)).catch(() => {
         console.warn('[rag] Could not send Telegram indexing status.');
       });
