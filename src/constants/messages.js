@@ -43,11 +43,13 @@ const MESSAGES = {
   },
   ai: {
     handoffDefault: 'Mình chưa có đủ thông tin để trả lời chính xác câu hỏi này. Mình đã chuyển tin nhắn của bạn cho nhân viên hỗ trợ, bạn vui lòng đợi trong giây lát nhé.',
+    handoffRequested: 'Mình đã chuyển cuộc trò chuyện của bạn cho nhân viên hỗ trợ. Bạn vui lòng đợi trong giây lát nhé.',
     start: 'Xin chào! Mình là trợ lý AI hỗ trợ khách hàng. Bạn có thể hỏi về chính sách/dịch vụ, gửi tài liệu (PDF, DOCX, TXT...) để mình đọc giúp, hoặc nhắn để kết nối với nhân viên hỗ trợ khi cần.',
     help: [
       'Bạn có thể nhắn câu hỏi trực tiếp hoặc dùng các lệnh sau:',
       '- Gửi file PDF, DOCX, TXT, MD, CSV, TSV, JSON để hỏi đáp và tóm tắt nội dung',
       '- /files (hoặc /docs) — xem danh sách tài liệu đã gửi và file đang chọn',
+      '- /delete <tên file> — xóa tài liệu cá nhân bạn đã gửi',
       '- /clear — xóa ngữ cảnh hội thoại hiện tại để hỏi chủ đề mới',
       '- /bot — bật lại trợ lý AI sau khi trao đổi với nhân viên',
       '- Nhắn "gặp nhân viên" bất cứ lúc nào để chuyển sang hỗ trợ viên',

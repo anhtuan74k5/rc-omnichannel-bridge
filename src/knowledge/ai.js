@@ -147,7 +147,7 @@ async function askAI(customerMessage, context = {}) {
 
   if (requestsHumanAgent(customerMessage)) {
     console.log('[ai] Customer explicitly requested a human agent; handing off.');
-    return { handled: false };
+    return { handled: false, reason: 'human_requested' };
   }
 
   if (!AI_ENABLED) {

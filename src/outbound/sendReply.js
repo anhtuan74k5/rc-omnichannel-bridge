@@ -20,18 +20,36 @@ async function sendReplyToPlatform(platform, platformUserId, text) {
  * AI prepares a reply. Returns a stop() function that must be called in finally.
  */
 function startTypingIndicator(platform, platformUserId) {
-  if (platform !== 'telegram' || !platformUserId) return () => {};
-  let stopped = false;
-  const ping = () => {
-    if (!stopped) telegram.sendChatAction(platformUserId, 'typing').catch(() => {});
-  };
-  ping();
-  const timer = setInterval(ping, 4000);
-  timer.unref();
-  return () => {
-    stopped = true;
-    clearInterval(timer);
-  };
+  if (!platformUserId) return () => {};
+  if (platform === 'telegram') {
+    let stopped = false;
+    const ping = () => {
+      if (!stopped) telegram.sendChatAction(platformUserId, 'typing').catch(() => {});
+    };
+    ping();
+    const timer = setInterval(ping, 4000);
+    timer.unref();
+    return () => {
+      stopped = true;
+      clearInterval(timer);
+    };
+  }
+  if (platform === 'facebook') {
+    let stopped = false;
+    const ping = () => {
+      if (!stopped) facebook.sendSenderAction(platformUserId, 'typing_on').catch(() => {});
+    };
+    ping();
+    const timer = setInterval(ping, 10000);
+    timer.unref();
+    return () => {
+      if (stopped) return;
+      stopped = true;
+      clearInterval(timer);
+      facebook.sendSenderAction(platformUserId, 'typing_off').catch(() => {});
+    };
+  }
+  return () => {};
 }
 
 module.exports = { sendReplyToPlatform, startTypingIndicator };

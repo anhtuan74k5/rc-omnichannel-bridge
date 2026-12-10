@@ -45,8 +45,24 @@ function formatDocumentList(documents, focusedId = null) {
   if (visible.length > shown.length) {
     lines.push(`… và ${visible.length - shown.length} tài liệu khác.`);
   }
-  lines.push('', 'Nhắn tên tài liệu (ví dụ: "tóm tắt <tên file>") để hỏi về tài liệu bất kỳ.');
+  lines.push('', 'Nhắn tên tài liệu (ví dụ: "tóm tắt <tên file>") để hỏi, hoặc dùng "/delete <tên file>" để xóa.');
   return lines.join('\n');
+}
+
+function findDocumentByName(documents, query) {
+  const target = String(query || '').normalize('NFC').trim().toLowerCase();
+  const visible = (Array.isArray(documents) ? documents : [])
+    .filter((doc) => doc && doc.status !== 'deleting' && doc.status !== 'uploading');
+  if (!target || !visible.length) return { match: null, ambiguous: [] };
+
+  const exact = visible.filter((doc) => String(doc.filename || '').normalize('NFC').toLowerCase() === target);
+  if (exact.length === 1) return { match: exact[0], ambiguous: [] };
+  if (exact.length > 1) return { match: null, ambiguous: exact };
+
+  const partial = visible.filter((doc) => String(doc.filename || '').normalize('NFC').toLowerCase().includes(target));
+  if (partial.length === 1) return { match: partial[0], ambiguous: [] };
+  if (partial.length > 1) return { match: null, ambiguous: partial };
+  return { match: null, ambiguous: [] };
 }
 
 const FOLLOW_UP_HINT = /\b(?:con|vay|the|thi sao|no|cai do|loai do|san pham do|chinh sach do|muc do|o tren|nhu vay|nhu the|tuong tu|them|khac|chi tiet hon|cu the hon|bao lau|bao nhieu|khi nao|o dau|what about|how about|how much|how long|and what|it|that|those|they|more details)\b/;
@@ -151,4 +167,12 @@ function render(decision, prepared) {
   return { handled: true, reply: `${reply}\n\n${sources.map((source) => `• ${source}`).join('\n')}` };
 }
 
-module.exports = { buildRetrievalQuery, formatDocumentList, isChitchatWithoutDocIntent, prepare, render, statusMessage };
+module.exports = {
+  buildRetrievalQuery,
+  findDocumentByName,
+  formatDocumentList,
+  isChitchatWithoutDocIntent,
+  prepare,
+  render,
+  statusMessage,
+};

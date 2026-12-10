@@ -89,7 +89,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
 
   // `/files` or `/docs` lists a private Telegram customer's uploaded RAG documents.
   if (ai.isEnabled() && ragDb.enabled && platform === CHANNELS.telegram && options.privateChat
-    && /^\/(?:files|docs)$/i.test(String(text).trim())) {
+    && /^\/(?:files|docs)(?:@\w+)?$/i.test(String(text).trim())) {
     const owner = ragStore.telegramOwner(platformUserId);
     if (owner) {
       let reply;
@@ -112,6 +112,44 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     }
   }
 
+  // `/delete <filename>` (or `/del <filename>`) deletes one of a private Telegram user's own documents.
+  const deleteCmd = ai.isEnabled() && ragDb.enabled && platform === CHANNELS.telegram && options.privateChat
+    ? /^\/(?:delete|del)(?:@\w+)?(?:\s+([\s\S]+))?$/i.exec(String(text).trim())
+    : null;
+  if (deleteCmd) {
+    const owner = ragStore.telegramOwner(platformUserId);
+    if (owner) {
+      const targetName = String(deleteCmd[1] || '').trim();
+      let reply;
+      if (!targetName) {
+        reply = 'Vui lòng nhập tên tài liệu cần xóa, ví dụ: /delete policy.pdf (gõ /files để xem danh sách).';
+      } else {
+        try {
+          const docs = await ragStore.list(owner);
+          const { match, ambiguous } = ragAnswers.findDocumentByName(docs, targetName);
+          if (ambiguous.length > 0) {
+            const names = ambiguous.slice(0, 5).map((d) => `• ${d.filename}`).join('\n');
+            reply = `Có nhiều tài liệu khớp với “${targetName}”. Bạn hãy nhập chính xác tên file muốn xóa:\n${names}`;
+          } else if (!match) {
+            reply = `Không tìm thấy tài liệu cá nhân nào khớp với “${targetName}”. Gõ /files để xem danh sách tài liệu của bạn.`;
+          } else {
+            await ragStore.remove(match.id);
+            reply = `Đã xóa tài liệu “${match.filename}”.`;
+          }
+        } catch (err) {
+          console.warn('[rag] Could not delete Telegram document:', err.message);
+          reply = 'Không thể xóa tài liệu lúc này. Bạn thử lại sau nhé.';
+        }
+      }
+      try {
+        await sendReplyToPlatform(platform, platformUserId, reply);
+      } catch (err) {
+        console.error(`[${platform}] Failed to send document deletion reply:`, err.message);
+      }
+      return;
+    }
+  }
+
   // `/clear` (or `/reset`) clears short-term AI conversation history for this customer.
   if (ai.isEnabled() && /^\/(?:clear|reset)(?:@\w+)?$/i.test(String(text).trim())) {
     conversationMemory.clear(platform, platformUserId);
@@ -124,7 +162,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
   }
 
   // `/bot` hands the conversation back to the AI.
-  if (ai.isEnabled() && /^\/bot$/i.test(String(text).trim())) {
+  if (ai.isEnabled() && /^\/bot(?:@\w+)?$/i.test(String(text).trim())) {
     if (known) mapping.update(known, { aiHandoffAt: 0, agentActiveAt: 0 });
     conversationMemory.clear(platform, platformUserId);
     try {
@@ -149,7 +187,12 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
   const useRoomFocus = aiEnabled && ragDb.enabled && platform === CHANNELS.telegram && options.privateChat;
   const runAi = (roomId) => inbound.once('ai', async () => {
     const current = mapping.findByPlatformUser(platform, platformUserId);
-    const decided = { aiPaused: aiEnabled && isAiPaused(current), aiReply: null, aiDeclined: false };
+    const decided = {
+      aiPaused: aiEnabled && isAiPaused(current),
+      aiReply: null,
+      aiDeclined: false,
+      aiHandoffReason: null,
+    };
     if (!aiEnabled || decided.aiPaused) return decided;
     const isStaticCmd = /^\/(?:start|help)(?:@\w+)?$/i.test(String(text).trim());
     const stopTyping = isStaticCmd ? () => {} : startTypingIndicator(platform, platformUserId);
@@ -168,6 +211,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
         console.log(`[ai] AI auto-replied to ${platform}:${platformUserId}.`);
       } else {
         decided.aiDeclined = true;
+        decided.aiHandoffReason = decision.reason || null;
         metrics.inc('aiHandoff');
         console.log(`[ai] AI cannot handle, handing off to agent for ${platform}:${platformUserId}.`);
       }
@@ -184,8 +228,9 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
   let aiPaused = aiEnabled && isAiPaused(known);
   let aiReply = null;
   let aiDeclined = false;
+  let aiHandoffReason = null;
   if (!useRoomFocus) {
-    ({ aiPaused, aiReply, aiDeclined } = await runAi());
+    ({ aiPaused, aiReply, aiDeclined, aiHandoffReason } = await runAi());
   }
 
   const answerCustomer = () => inbound.once('ai-reply', async () => {
@@ -210,7 +255,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     timer.mark('rocketchat');
     if (useRoomFocus) {
       // The visitor message can reopen a closed room. Use the room that accepted it.
-      ({ aiPaused, aiReply, aiDeclined } = await runAi(roomId));
+      ({ aiPaused, aiReply, aiDeclined, aiHandoffReason } = await runAi(roomId));
     }
     const active = mapping.findByPlatformUser(platform, platformUserId);
     if (!aiPaused && isAiPaused(active)) return;
@@ -232,13 +277,16 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
         && Date.now() - (Number(entry.aiOutageNoticeAt) || 0) < ENV.aiResumeAfterMs;
       if (!alreadyTold) {
         // Tell the customer once; from now on messages go straight to the agent.
-        await post('handoff', visitorToken, roomId, MESSAGES.bridge.aiHandoffForRoom(AI_HANDOFF_MESSAGE), deliveryOptions);
+        const handoffNotice = aiHandoffReason === 'human_requested'
+          ? MESSAGES.ai.handoffRequested
+          : AI_HANDOFF_MESSAGE;
+        await post('handoff', visitorToken, roomId, MESSAGES.bridge.aiHandoffForRoom(handoffNotice), deliveryOptions);
         if (entry && (!useRoomFocus || entry.roomId === roomId)) {
           mapping.update(entry, aiDeclined ? { aiHandoffAt: Date.now() } : { aiOutageNoticeAt: Date.now() });
           if (aiDeclined) conversationMemory.clear(platform, platformUserId);
         }
         try {
-          await sendReplyToPlatform(platform, platformUserId, AI_HANDOFF_MESSAGE);
+          await sendReplyToPlatform(platform, platformUserId, handoffNotice);
         } catch (err) {
           console.error(`[${platform}] Failed to send handoff notice back to platform:`, err.message);
         }

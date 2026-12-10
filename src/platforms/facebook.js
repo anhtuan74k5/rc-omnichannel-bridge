@@ -331,6 +331,27 @@ async function checkToken() {
   }
 }
 
+/** Best-effort Messenger sender_action ('typing_on' | 'typing_off'). Never throws. */
+async function sendSenderAction(psid, action = 'typing_on') {
+  if (!ENV.facebookPageAccessToken || !psid) return;
+  try {
+    await fetchWithTimeout(
+      MESSAGES_URL(),
+      {
+        method: 'POST',
+        headers: authHeaders({ [HEADERS.contentType]: 'application/json' }),
+        body: JSON.stringify({
+          recipient: { id: String(psid) },
+          sender_action: action,
+        }),
+      },
+      { retries: 0, timeoutMs: 4000 }
+    );
+  } catch {
+    // Purely cosmetic UX hint; ignore network errors.
+  }
+}
+
 module.exports = {
   checkToken,
   MEDIA_ATTACHMENT_TYPES,
@@ -340,6 +361,7 @@ module.exports = {
   sendAgentMessage,
   sendMedia,
   sendMessage,
+  sendSenderAction,
   toAttachmentType,
   verifySignature,
 };

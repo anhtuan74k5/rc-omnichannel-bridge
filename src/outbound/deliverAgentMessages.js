@@ -253,6 +253,7 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
       // (the room is still set) tells the customer.
       const firstClose = Boolean(entry.roomId);
       mapping.update(entry, { roomId: null, ...rocketchat.roomStateReset() });
+      conversationMemory.clear(entry.platform, entry.platformUserId);
       console.log(`[poll] Conversation closed by the agent for ${entry.platform}:${entry.platformUserId}.`);
       if (firstClose && ENV.conversationClosedNotice) {
         try {
