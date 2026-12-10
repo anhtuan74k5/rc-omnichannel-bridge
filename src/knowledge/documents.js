@@ -96,9 +96,64 @@ function sanitizeFilename(filename) {
 function normalizeText(text) {
   return String(text || '')
     .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
     .replace(/\t/g, ' ')
     .replace(/[ \f\v]+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+function findSplitPoint(text, start, targetEnd) {
+  if (targetEnd >= text.length) return text.length;
+  const windowStart = start + Math.floor((targetEnd - start) * 0.7);
+  const slice = text.slice(windowStart, targetEnd);
+
+  const paraIdx = slice.lastIndexOf('\n\n');
+  if (paraIdx > 0) return windowStart + paraIdx;
+
+  const lineIdx = slice.lastIndexOf('\n');
+  if (lineIdx > 0) return windowStart + lineIdx;
+
+  let sentenceEnd = -1;
+  const sentenceRegex = /[.!?…](?:\s|$)/g;
+  let match = sentenceRegex.exec(slice);
+  while (match) {
+    sentenceEnd = match.index + 1;
+    match = sentenceRegex.exec(slice);
+  }
+  if (sentenceEnd > 0) return windowStart + sentenceEnd;
+
+  const spaceIdx = slice.lastIndexOf(' ');
+  if (spaceIdx > 0) return windowStart + spaceIdx;
+
+  return targetEnd;
+}
+
+function findOverlapStart(text, prevStart, end, overlap) {
+  if (overlap <= 0) return end;
+  const baseStart = Math.max(prevStart + 1, end - overlap);
+  if (baseStart >= end) return end;
+  if (baseStart > 0 && !/\s/.test(text[baseStart - 1]) && !/\s/.test(text[baseStart])) {
+    const lookahead = text.slice(baseStart, Math.min(end, baseStart + 40));
+    const wsMatch = /\s+/.exec(lookahead);
+    if (wsMatch) {
+      const snapped = baseStart + wsMatch.index + wsMatch[0].length;
+      if (snapped > prevStart && snapped < end) return snapped;
+    }
+  }
+  return baseStart;
+}
+
+function tailOverlap(text, maxOverlap) {
+  if (maxOverlap <= 0 || !text) return '';
+  if (text.length <= maxOverlap) return text.trim();
+  const raw = text.slice(-maxOverlap);
+  const limit = Math.floor(raw.length * 0.4);
+  const nl = raw.indexOf('\n');
+  if (nl >= 0 && nl <= limit) return raw.slice(nl + 1).trim();
+  const ws = raw.search(/\s+/);
+  if (ws >= 0 && ws <= limit) return raw.slice(ws).trim();
+  return raw.trim();
 }
 
 function splitLongText(text, size, overlap) {
@@ -106,37 +161,46 @@ function splitLongText(text, size, overlap) {
   let start = 0;
 
   while (start < text.length) {
-    const end = Math.min(start + size, text.length);
-    chunks.push(text.slice(start, end).trim());
+    while (start < text.length && /\s/.test(text[start])) start += 1;
+    if (start >= text.length) break;
+    const end = findSplitPoint(text, start, Math.min(start + size, text.length));
+    const piece = text.slice(start, end).trim();
+    if (piece) chunks.push(piece);
     if (end >= text.length) break;
-    start = Math.max(0, end - overlap);
+    const nextStart = findOverlapStart(text, start, end, overlap);
+    start = nextStart > start ? nextStart : end;
   }
 
-  return chunks.filter(Boolean);
+  return chunks;
 }
 
-function chunkText(text) {
+function chunkText(text, { size = CHUNK_SIZE, overlap = CHUNK_OVERLAP } = {}) {
   const normalized = normalizeText(text);
   if (!normalized) return [];
+  const safeSize = Number.isInteger(size) && size > 0 ? size : CHUNK_SIZE;
+  const safeOverlap = Math.max(0, Math.min(Number.isInteger(overlap) ? overlap : CHUNK_OVERLAP, safeSize - 1));
 
   const paragraphs = normalized.split(/\n{2,}/).map((p) => p.trim()).filter(Boolean);
   const chunks = [];
   let current = '';
 
   for (const paragraph of paragraphs) {
-    if (paragraph.length > CHUNK_SIZE) {
+    if (paragraph.length > safeSize) {
       if (current) {
         chunks.push(current);
         current = '';
       }
-      chunks.push(...splitLongText(paragraph, CHUNK_SIZE, CHUNK_OVERLAP));
+      chunks.push(...splitLongText(paragraph, safeSize, safeOverlap));
       continue;
     }
 
     const next = current ? `${current}\n\n${paragraph}` : paragraph;
-    if (next.length > CHUNK_SIZE) {
+    if (next.length > safeSize) {
       chunks.push(current);
-      current = paragraph;
+      const carry = tailOverlap(current, safeOverlap);
+      current = carry && (carry.length + 2 + paragraph.length) <= safeSize
+        ? `${carry}\n\n${paragraph}`
+        : paragraph;
     } else {
       current = next;
     }
@@ -306,12 +370,24 @@ async function parsePdf(buffer) {
 }
 
 async function extractChunks(filename, buffer) {
-  const pages = getExtension(filename) === '.pdf'
+  const ext = getExtension(filename);
+  const pages = ext === '.pdf'
     ? (await parsePdf(buffer)).pages
     : [{ num: null, text: await extractTextFromBuffer(filename, buffer) }];
   const chunks = [];
   for (const { num, text } of pages) {
-    for (const content of chunkText(text.replace(/\0/g, ''))) {
+    const cleaned = text.replace(/\0/g, '');
+    const pageChunks = chunkText(cleaned);
+    let tabularHeader = '';
+    if ((ext === '.csv' || ext === '.tsv') && pageChunks.length > 1) {
+      const firstLine = normalizeText(cleaned).split('\n')[0]?.trim() || '';
+      if (firstLine && firstLine.length <= 250) tabularHeader = firstLine;
+    }
+    for (let i = 0; i < pageChunks.length; i += 1) {
+      let content = pageChunks[i];
+      if (i > 0 && tabularHeader && !content.startsWith(tabularHeader)) {
+        content = `${tabularHeader}\n${content}`;
+      }
       chunks.push({ page: num, content });
       if (chunks.length > 600) throw new Error('Document has too many text chunks.');
     }
@@ -410,6 +486,7 @@ function retrieveRelevantChunks(platform, platformUserId, question, limit = DEFA
 }
 
 module.exports = {
+  chunkText,
   extractChunks,
   normalizeForIntent,
   tokenize,
