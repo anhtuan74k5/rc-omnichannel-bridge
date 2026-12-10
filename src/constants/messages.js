@@ -126,6 +126,7 @@ or
     documentUploaded: (filename) =>
       `Đã nhận tài liệu "${filename}". Bạn có thể đặt câu hỏi về nội dung tài liệu này.`,
     documentReceived: (filename) => `Đã nhận tài liệu "${filename}".`,
+    documentUploadFailed: 'Không thể lưu tài liệu để AI đọc lúc này. File vẫn đã được gửi tới nhân viên hỗ trợ.',
     unsupportedMessage: 'I cannot pass on this kind of content yet. A support agent can see a notice about it in the system.',
     mediaDeliveryFailed: 'Sorry, I could not deliver one of the support files right now. Please try again later.',
     mediaTooLarge: 'This file is too large. Please send a smaller file.',

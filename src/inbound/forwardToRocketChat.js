@@ -6,6 +6,8 @@ const mapping = require('../core/mapping');
 const rocketchat = require('../rocketchat/rocketchat');
 const ai = require('../knowledge/ai');
 const ragDb = require('../knowledge/rag/db');
+const ragStore = require('../knowledge/rag/store');
+const ragAnswers = require('../knowledge/rag/answers');
 const { CHANNELS, ENV } = require('../constants/config');
 const { MESSAGES } = require('../constants/messages');
 const metrics = require('../core/metrics');
@@ -82,6 +84,31 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
       console.error(`[rocketchat] Failed to forward an edited message for ${platform}:${platformUserId}:`, err.message);
     }
     return;
+  }
+
+  // `/files` or `/docs` lists a private Telegram customer's uploaded RAG documents.
+  if (ai.isEnabled() && ragDb.enabled && platform === CHANNELS.telegram && options.privateChat
+    && /^\/(?:files|docs)$/i.test(String(text).trim())) {
+    const owner = ragStore.telegramOwner(platformUserId);
+    if (owner) {
+      let reply;
+      try {
+        const [docs, focusedId] = await Promise.all([
+          ragStore.list(owner),
+          known?.roomId ? ragStore.focusedDocumentId(owner, known.roomId) : null,
+        ]);
+        reply = ragAnswers.formatDocumentList(docs, focusedId);
+      } catch (err) {
+        console.warn('[rag] Could not list Telegram documents:', err.message);
+        reply = 'Không thể tải danh sách tài liệu lúc này. Bạn thử lại sau nhé.';
+      }
+      try {
+        await sendReplyToPlatform(platform, platformUserId, reply);
+      } catch (err) {
+        console.error(`[${platform}] Failed to send document list:`, err.message);
+      }
+      return;
+    }
   }
 
   // `/bot` hands the conversation back to the AI.

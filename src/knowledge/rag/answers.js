@@ -25,13 +25,38 @@ function statusMessage(status, filename) {
   return `Mình đang xử lý “${filename}”. Bạn có thể hỏi khi mình báo đã đọc xong.`;
 }
 
+function formatDocumentList(documents, focusedId = null) {
+  const visible = (Array.isArray(documents) ? documents : [])
+    .filter((doc) => doc && doc.status !== 'deleting' && doc.status !== 'uploading');
+  if (!visible.length) {
+    return 'Bạn chưa gửi tài liệu nào. Hãy gửi file PDF, DOCX, TXT, MD, CSV, TSV hoặc JSON để mình đọc giúp nhé.';
+  }
+  const iconFor = (status) => (status === 'ready' ? '✅' : status === 'failed' ? '❌' : '⏳');
+  const labelFor = (status) => (status === 'ready' ? 'sẵn sàng' : status === 'failed' ? 'lỗi đọc file' : 'đang xử lý');
+  const shown = visible.slice(0, 20);
+  const lines = ['Danh sách tài liệu của bạn:'];
+  for (const doc of shown) {
+    const active = focusedId && doc.id === focusedId ? ' (đang chọn)' : '';
+    lines.push(`${iconFor(doc.status)} ${doc.filename} — ${labelFor(doc.status)}${active}`);
+  }
+  if (visible.length > shown.length) {
+    lines.push(`… và ${visible.length - shown.length} tài liệu khác.`);
+  }
+  lines.push('', 'Nhắn tên tài liệu (ví dụ: "tóm tắt <tên file>") để hỏi về tài liệu bất kỳ.');
+  return lines.join('\n');
+}
+
 async function prepare(question, context) {
   if (!db.enabled) return null;
   const owner = context.platform === 'telegram' && context.privateChat
     ? store.telegramOwner(context.platformUserId) : null;
   const focused = await store.currentDocument(owner, question, context);
   if (focused === null) {
-    return { directReply: 'Mình chưa tìm thấy tài liệu bạn đang nhắc tới. Bạn gửi file hoặc cho mình tên file nhé.' };
+    return {
+      directReply: owner
+        ? 'Mình chưa tìm thấy tài liệu bạn đang nhắc tới. Bạn gửi file hoặc cho mình tên file nhé.'
+        : 'Mình chưa biết bạn đang nhắc tới tài liệu nào. Bạn cho mình biết tên tài liệu hoặc câu hỏi cụ thể nhé.',
+    };
   }
   if (focused && focused.status !== 'ready') {
     return { directReply: statusMessage(focused.status, focused.filename) };
@@ -73,4 +98,4 @@ function render(decision, prepared) {
   return { handled: true, reply: `${reply}\n\n${sources.map((source) => `• ${source}`).join('\n')}` };
 }
 
-module.exports = { prepare, render, statusMessage };
+module.exports = { formatDocumentList, prepare, render, statusMessage };

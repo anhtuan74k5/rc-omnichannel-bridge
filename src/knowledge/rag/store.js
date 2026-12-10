@@ -165,6 +165,18 @@ async function rememberDocument(owner, roomId, documentId) {
   `, [db.namespace, owner, roomId, documentId]);
 }
 
+async function focusedDocumentId(owner, roomId) {
+  if (!owner || !roomId) return null;
+  const { rows: [row] } = await db.query(`
+    SELECT d.id
+    FROM rag.document_focus f
+    JOIN rag.documents d ON (d.namespace, d.id) = (f.namespace, f.document_id)
+    WHERE f.namespace = $1 AND f.owner_key = $2 AND f.room_id = $3
+      AND d.owner_key IN ('shared', $2) AND d.status NOT IN ('uploading', 'deleting')
+  `, [db.namespace, owner, roomId]);
+  return row ? row.id : null;
+}
+
 async function currentDocument(owner, question, { roomId, documentId } = {}) {
   const questionText = String(question).normalize('NFC').toLowerCase();
   if (documentId || /\.(?:pdf|docx|txt|md|csv|tsv|json)\b/i.test(questionText)) {
@@ -256,5 +268,5 @@ async function summarize(owner, focused) {
 
 module.exports = {
   InputError, maxFileBytes, supports, telegramOwner, notificationChat,
-  enqueue, list, remove, reindex, refersToFile, rememberDocument, currentDocument, retrieve, summarize,
+  enqueue, list, remove, reindex, refersToFile, rememberDocument, focusedDocumentId, currentDocument, retrieve, summarize,
 };
