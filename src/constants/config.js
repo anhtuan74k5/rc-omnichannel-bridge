@@ -22,6 +22,8 @@ const DEFAULTS = Object.freeze({
   aiBaseUrl: 'https://api.openai.com/v1',
   aiModel: 'gpt-4o-mini',
   aiResumeAfterMinutes: 30,
+  aiHistoryMaxTurns: 6,
+  aiHistoryTtlMinutes: 30,
   aiTimeoutMs: 30000,
   aiMaxTokens: 4096,
   timezone: 'Asia/Bangkok',
@@ -186,6 +188,19 @@ const ENV = Object.freeze({
   get aiJsonMode() { return process.env.AI_JSON_MODE !== 'false'; },
   // Opt-in public weather/Wikipedia live lookup; off by default so support/RAG queries are not intercepted.
   get aiLiveLookup() { return process.env.AI_LIVE_LOOKUP === 'true'; },
+  // Short-term per-customer conversation turns (messages, user+assistant) kept in RAM; 0 disables history.
+  get aiHistoryMaxTurns() {
+    const raw = process.env.AI_HISTORY_MAX_TURNS;
+    if (raw === undefined || raw === '') return DEFAULTS.aiHistoryMaxTurns;
+    const value = Number(raw);
+    return Number.isFinite(value) ? Math.max(0, Math.min(20, Math.floor(value))) : DEFAULTS.aiHistoryMaxTurns;
+  },
+  get aiHistoryTtlMs() {
+    const raw = process.env.AI_HISTORY_TTL_MINUTES;
+    if (raw === undefined || raw === '') return DEFAULTS.aiHistoryTtlMinutes * 60 * 1000;
+    const value = Number(raw);
+    return Number.isFinite(value) && value >= 0 ? value * 60 * 1000 : DEFAULTS.aiHistoryTtlMinutes * 60 * 1000;
+  },
   // Longest answer the model may produce; 0 leaves the provider's default.
   get aiMaxTokens() { return Math.max(0, Math.floor(numberOr(process.env.AI_MAX_TOKENS, DEFAULTS.aiMaxTokens))); },
   // After a handoff or an agent reply the AI stays silent in that room for this long.

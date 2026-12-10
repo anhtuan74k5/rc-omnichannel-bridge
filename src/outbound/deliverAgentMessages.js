@@ -4,6 +4,7 @@
 
 const mapping = require('../core/mapping');
 const rocketchat = require('../rocketchat/rocketchat');
+const conversationMemory = require('../knowledge/conversationMemory');
 const facebook = require('../platforms/facebook');
 const telegram = require('../platforms/telegram');
 const zalo = require('../platforms/zalo');
@@ -77,6 +78,7 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
     // A human answered: keep the AI quiet in this room for a while.
     if (newMessages.some((m) => (m.msg && m.msg !== 'connected') || rocketchat.extractAttachments(m).length > 0)) {
       mapping.update(entry, { agentActiveAt: Date.now() });
+      conversationMemory.clear(entry.platform, entry.platformUserId);
     }
 
     retries.resume(customer, entry);

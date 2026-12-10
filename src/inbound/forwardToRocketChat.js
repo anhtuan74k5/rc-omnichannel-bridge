@@ -5,6 +5,7 @@
 const mapping = require('../core/mapping');
 const rocketchat = require('../rocketchat/rocketchat');
 const ai = require('../knowledge/ai');
+const conversationMemory = require('../knowledge/conversationMemory');
 const ragDb = require('../knowledge/rag/db');
 const ragStore = require('../knowledge/rag/store');
 const ragAnswers = require('../knowledge/rag/answers');
@@ -114,6 +115,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
   // `/bot` hands the conversation back to the AI.
   if (ai.isEnabled() && /^\/bot$/i.test(String(text).trim())) {
     if (known) mapping.update(known, { aiHandoffAt: 0, agentActiveAt: 0 });
+    conversationMemory.clear(platform, platformUserId);
     try {
       const { visitorToken, roomId } = await ensureRocketChatRoom(platform, platformUserId, name);
       await post('resumed', visitorToken, roomId, MESSAGES.ai.resumedForRoom);
@@ -140,7 +142,12 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     if (!aiEnabled || decided.aiPaused) return decided;
     try {
       const decision = await ai.askAI(text, {
-        platform, platformUserId, roomId, privateChat: options.privateChat, documentId: options.documentId,
+        platform,
+        platformUserId,
+        roomId,
+        privateChat: options.privateChat,
+        documentId: options.documentId,
+        history: conversationMemory.getHistory(platform, platformUserId),
       });
       if (decision.handled && decision.reply) {
         decided.aiReply = decision.reply;
@@ -166,6 +173,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
   const answerCustomer = () => inbound.once('ai-reply', async () => {
     try {
       await sendReplyToPlatform(platform, platformUserId, aiReply);
+      conversationMemory.recordTurn(platform, platformUserId, text, aiReply);
       timer.mark('reply');
     } catch (err) {
       console.error(`[${platform}] Failed to send AI reply back to platform:`, err.message);
@@ -209,6 +217,7 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
         await post('handoff', visitorToken, roomId, MESSAGES.bridge.aiHandoffForRoom(AI_HANDOFF_MESSAGE), deliveryOptions);
         if (entry && (!useRoomFocus || entry.roomId === roomId)) {
           mapping.update(entry, aiDeclined ? { aiHandoffAt: Date.now() } : { aiOutageNoticeAt: Date.now() });
+          if (aiDeclined) conversationMemory.clear(platform, platformUserId);
         }
         try {
           await sendReplyToPlatform(platform, platformUserId, AI_HANDOFF_MESSAGE);

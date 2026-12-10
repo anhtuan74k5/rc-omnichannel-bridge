@@ -68,6 +68,14 @@ function buildRuntimeContext() {
   return lines.join('\n');
 }
 
+function sanitizeHistory(history) {
+  if (!Array.isArray(history)) return [];
+  return history
+    .filter((turn) => turn && (turn.role === 'user' || turn.role === 'assistant')
+      && typeof turn.content === 'string' && turn.content.trim())
+    .map((turn) => ({ role: turn.role, content: turn.content.trim() }));
+}
+
 function getStaticReply(customerMessage) {
   const text = String(customerMessage || '').trim().toLowerCase();
   if (/^\/start(?:@\w+)?$/.test(text)) {
@@ -139,9 +147,11 @@ async function askAI(customerMessage, context = {}) {
   }
 
   const runtimeContext = buildRuntimeContext();
+  const history = sanitizeHistory(context.history);
   let messages = [
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'system', content: runtimeContext },
+    ...history,
     { role: 'user', content: customerMessage },
   ];
   const documentQuestion = ragDb.enabled && (context.documentId || ragStore.refersToFile(customerMessage)
@@ -162,7 +172,7 @@ async function askAI(customerMessage, context = {}) {
   }
 
   const prepared = !liveContext && context.platform && context.platformUserId
-    ? await ragAnswers.prepare(customerMessage, { ...context, runtimeContext }) : null;
+    ? await ragAnswers.prepare(customerMessage, { ...context, runtimeContext, history }) : null;
   if (prepared?.directReply) return { handled: true, reply: prepared.directReply };
   if (prepared) {
     messages = prepared.messages;
@@ -184,6 +194,7 @@ async function askAI(customerMessage, context = {}) {
         messages = [
           { role: 'system', content: DOCUMENT_SYSTEM_PROMPT },
           { role: 'system', content: runtimeContext },
+          ...history,
           {
             role: 'user',
             content: MESSAGES.bridge.documentExcerpts(
