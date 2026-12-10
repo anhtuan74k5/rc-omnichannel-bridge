@@ -8,6 +8,8 @@ process.env.TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN || '987654:unit-
 const ragAnswers = require('../src/knowledge/rag/answers');
 const ragStore = require('../src/knowledge/rag/store');
 const ragDb = require('../src/knowledge/rag/db');
+const conversationMemory = require('../src/knowledge/conversationMemory');
+const documents = require('../src/knowledge/documents');
 const demoCheck = require('../scripts/demo-check');
 
 test('rag store helpers: owner scoping, file extensions and file reference detection', () => {
@@ -203,4 +205,129 @@ test('demo-check evaluateRag validates configuration, Ollama container and model
   assert.equal(demoCheck.evaluateRag(localEnv, {
     modelsResponse: { status: 200, body: { data: [{ id: 'bge-m3:latest' }] } },
   }).level, 'ok');
+});
+
+test('conversationMemory: trims turns, strips RAG citation footer, expires by TTL and isolates customers', (t) => {
+  const prevMax = process.env.AI_HISTORY_MAX_TURNS;
+  const prevTtl = process.env.AI_HISTORY_TTL_MINUTES;
+  conversationMemory.clearAll();
+  t.after(() => {
+    conversationMemory.clearAll();
+    if (prevMax === undefined) delete process.env.AI_HISTORY_MAX_TURNS;
+    else process.env.AI_HISTORY_MAX_TURNS = prevMax;
+    if (prevTtl === undefined) delete process.env.AI_HISTORY_TTL_MINUTES;
+    else process.env.AI_HISTORY_TTL_MINUTES = prevTtl;
+  });
+
+  process.env.AI_HISTORY_MAX_TURNS = '4';
+  process.env.AI_HISTORY_TTL_MINUTES = '10';
+
+  const t0 = 1_700_000_000_000;
+  conversationMemory.recordTurn('telegram', '101', 'Bảo hành bao lâu?', '24 tháng.\n\n• policy.pdf, p. 2', t0);
+  conversationMemory.recordTurn('telegram', '101', 'Còn phí ship?', 'Miễn phí nội thành.', t0 + 1000);
+  conversationMemory.recordTurn('telegram', '101', 'Đổi trả thế nào?', 'Trong 30 ngày.', t0 + 2000);
+  conversationMemory.recordTurn('telegram', '202', 'Xin chào', 'Chào bạn!', t0 + 2000);
+
+  const h101 = conversationMemory.getHistory('telegram', '101', t0 + 3000);
+  assert.equal(h101.length, 4);
+  assert.equal(h101[0].content, 'Còn phí ship?');
+  assert.equal(h101[3].content, 'Trong 30 ngày.');
+
+  // Verify citation footer stripping directly.
+  assert.equal(
+    conversationMemory.stripSourceFooter('Trả lời mẫu.\n\n• a.pdf, p. 1\n• b.txt'),
+    'Trả lời mẫu.'
+  );
+
+  // TTL expiry clears stale turns.
+  assert.deepEqual(conversationMemory.getHistory('telegram', '101', t0 + 11 * 60 * 1000), []);
+  // Other customer still intact before expiry.
+  assert.equal(conversationMemory.getHistory('telegram', '202', t0 + 3000).length, 2);
+
+  // AI_HISTORY_MAX_TURNS=0 disables history cleanly.
+  process.env.AI_HISTORY_MAX_TURNS = '0';
+  assert.deepEqual(conversationMemory.getHistory('telegram', '202', t0 + 3000), []);
+});
+
+test('rag answers: buildRetrievalQuery enriches follow-ups and prepare injects history before JSON payload', async (t) => {
+  const history = [
+    { role: 'user', content: 'Chính sách bảo hành máy lọc không khí Pro là gì?' },
+    { role: 'assistant', content: 'Máy lọc không khí Pro được bảo hành 24 tháng.' },
+  ];
+
+  // Follow-up questions get enriched with previous user question.
+  assert.match(
+    ragAnswers.buildRetrievalQuery('Còn phí thay lõi lọc thì sao?', history),
+    /Chính sách bảo hành máy lọc không khí Pro.*\nCòn phí thay lõi lọc thì sao\?/
+  );
+  assert.match(
+    ragAnswers.buildRetrievalQuery('Giá bao nhiêu?', history),
+    /Chính sách bảo hành máy lọc không khí Pro.*\nGiá bao nhiêu\?/
+  );
+
+  // Explicit page/file queries and long standalone queries stay untouched.
+  assert.equal(ragAnswers.buildRetrievalQuery('Cho mình xem trang 2', history), 'Cho mình xem trang 2');
+  assert.equal(ragAnswers.buildRetrievalQuery('Tóm tắt policy.pdf giúp mình', history), 'Tóm tắt policy.pdf giúp mình');
+  const standalone = 'Địa chỉ toàn bộ các cửa hàng bảo hành chính hãng tại khu vực miền Trung';
+  assert.equal(ragAnswers.buildRetrievalQuery(standalone, history), standalone);
+
+  const wasEnabled = ragDb.enabled;
+  ragDb.enabled = true;
+  t.after(() => { ragDb.enabled = wasEnabled; });
+
+  const retrieveQueries = [];
+  t.mock.method(ragStore, 'currentDocument', async () => undefined);
+  t.mock.method(ragStore, 'retrieve', async (_owner, query) => {
+    retrieveQueries.push(query);
+    return [{ filename: 'warranty.pdf', page: 1, text: 'Phí thay lõi lọc 350.000đ.' }];
+  });
+
+  const prepared = await ragAnswers.prepare('Còn phí thay lõi thì sao?', {
+    platform: 'telegram',
+    platformUserId: 101,
+    privateChat: true,
+    roomId: 'r1',
+    runtimeContext: 'Current server date and time: Thứ Năm',
+    history,
+  });
+
+  assert.equal(retrieveQueries.length, 1);
+  assert.match(retrieveQueries[0], /máy lọc không khí Pro/);
+  assert.equal(prepared.messages.length, 5);
+  assert.equal(prepared.messages[1].role, 'system');
+  assert.deepEqual(prepared.messages[2], history[0]);
+  assert.deepEqual(prepared.messages[3], history[1]);
+  const payload = JSON.parse(prepared.messages.at(-1).content);
+  assert.equal(payload.question, 'Còn phí thay lõi thì sao?');
+});
+
+test('documents chunking: respects word/sentence boundaries, overlaps paragraphs and repeats CSV headers', async () => {
+  // 1. Long sentence block should split cleanly without slicing words in half.
+  const sentences = Array.from({ length: 12 }, (_, i) => `Dieu khoan ${i + 1}: Thoi gian bao hanh chuan la 24 thang.`).join(' ');
+  const chunks = documents.chunkText(sentences, { size: 140, overlap: 30 });
+  assert.ok(chunks.length >= 3);
+  for (const chunk of chunks) {
+    assert.ok(chunk.length <= 140, `chunk exceeded size: ${chunk.length}`);
+    assert.match(chunk, /\.$/, `chunk did not end at sentence boundary: ${chunk}`);
+    const idx = sentences.indexOf(chunk);
+    assert.ok(idx === 0 || sentences[idx - 1] === ' ', `chunk started mid-word: ${chunk}`);
+  }
+
+  // 2. Paragraph boundaries carry overlap context into the next chunk.
+  const p1 = '## Muc 1: Chinh sach doi tra.\nAp dung cho tat ca don hang mua online.';
+  const p2 = 'Khach hang can giu nguyen tem mac va hoa don goc trong vong 30 ngay ke tu ngay nhan.';
+  const paraChunks = documents.chunkText(`${p1}\n\n${p2}`, { size: 120, overlap: 35 });
+  assert.equal(paraChunks.length, 2);
+  assert.match(paraChunks[1], /online\./);
+  assert.match(paraChunks[1], /Khach hang/);
+
+  // 3. Multi-chunk CSV repeats the header row on every subsequent chunk.
+  const header = 'ma_sp,ten_san_pham,gia_vnd,bao_hanh_thang';
+  const rows = Array.from({ length: 80 }, (_, i) => `SP${String(i + 1).padStart(3, '0')},San pham cao cap mau ${i + 1},${(i + 1) * 100000},24`);
+  const csvBuffer = Buffer.from([header, ...rows].join('\n'), 'utf8');
+  const csvChunks = await documents.extractChunks('bang-gia.csv', csvBuffer);
+  assert.ok(csvChunks.length >= 2, 'expected CSV to span multiple chunks');
+  for (const chunk of csvChunks) {
+    assert.ok(chunk.content.startsWith(`${header}\n`), 'every CSV chunk should start with the header row');
+  }
 });

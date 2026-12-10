@@ -23,6 +23,7 @@ const mapping = require('../src/core/mapping');
 const rocketchat = require('../src/rocketchat/rocketchat');
 const telegram = require('../src/platforms/telegram');
 const ai = require('../src/knowledge/ai');
+const conversationMemory = require('../src/knowledge/conversationMemory');
 const liveLookup = require('../src/knowledge/liveLookup');
 const ragDb = require('../src/knowledge/rag/db');
 const ragStore = require('../src/knowledge/rag/store');
@@ -30,6 +31,7 @@ const ragWorker = require('../src/knowledge/rag/worker');
 const inbound = require('../src/core/inboundRetries');
 const { forwardToRocketChat } = require('../src/inbound/forwardToRocketChat');
 const { handleTelegramDocument } = require('../src/inbound/telegram');
+const { deliverAgentMessages } = require('../src/outbound/deliverAgentMessages');
 
 test.before(() => mapping.load());
 test.after(() => {
@@ -225,4 +227,47 @@ test('handleTelegramDocument suppresses Cloud RAG notify and status notice while
   assert.equal(enqueueCalls[1].notify, true);
   assert.equal(sent.length, 1);
   assert.match(sent[0].text, /Mình đang xử lý/u);
+});
+
+test('multi-turn forwardToRocketChat records history, passes it on follow-up, and clears on /bot and agent reply', async (t) => {
+  conversationMemory.clearAll();
+  t.after(() => conversationMemory.clearAll());
+
+  const seenHistories = [];
+  const sent = [];
+  const entry = mapping.getOrCreate('telegram', '701');
+  mapping.update(entry, { visitorToken: 'visitor_701', roomId: 'room-701', agentActiveAt: 0, aiHandoffAt: 0 });
+
+  t.mock.method(telegram, 'sendMessage', async (chatId, text) => sent.push({ chatId, text }));
+  t.mock.method(rocketchat, 'getOrCreateVisitor', async () => 'visitor_701');
+  t.mock.method(rocketchat, 'getOrCreateRoom', async () => 'room-701');
+  t.mock.method(rocketchat, 'sendMessageToRocketChat', async () => ({ success: true, roomId: 'room-701' }));
+  t.mock.method(ai, 'askAI', async (text, ctx) => {
+    seenHistories.push({ text, history: ctx.history });
+    if (seenHistories.length === 1) {
+      return { handled: true, reply: 'Gói Pro bảo hành 24 tháng.\n\n• policy.pdf, p. 1' };
+    }
+    return { handled: true, reply: 'Phí đổi mới là 0đ trong 30 ngày đầu.' };
+  });
+
+  // Turn 1: no prior history.
+  await forwardToRocketChat('telegram', '701', 'TG 701', 'Gói Pro bảo hành bao lâu?', { privateChat: true });
+  assert.deepEqual(seenHistories[0].history, []);
+
+  // Turn 2: receives Turn 1 with citation footer stripped.
+  await forwardToRocketChat('telegram', '701', 'TG 701', 'Còn phí đổi mới thì sao?', { privateChat: true });
+  assert.deepEqual(seenHistories[1].history, [
+    { role: 'user', content: 'Gói Pro bảo hành bao lâu?' },
+    { role: 'assistant', content: 'Gói Pro bảo hành 24 tháng.' },
+  ]);
+
+  // /bot clears conversation memory.
+  await forwardToRocketChat('telegram', '701', 'TG 701', '/bot', { privateChat: true });
+  assert.deepEqual(conversationMemory.getHistory('telegram', '701'), []);
+
+  // Human agent reply clears conversation memory too.
+  conversationMemory.recordTurn('telegram', '701', 'Hỏi lại', 'Trả lời lại');
+  assert.equal(conversationMemory.getHistory('telegram', '701').length, 2);
+  await deliverAgentMessages(entry, [{ _id: 'agent-msg-1', msg: 'Chào bạn, nhân viên hỗ trợ đây ạ.' }], false, { complete: true });
+  assert.deepEqual(conversationMemory.getHistory('telegram', '701'), []);
 });
