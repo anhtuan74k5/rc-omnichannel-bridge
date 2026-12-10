@@ -76,6 +76,12 @@ function sanitizeHistory(history) {
     .map((turn) => ({ role: turn.role, content: turn.content.trim() }));
 }
 
+function formatHistoryBlock(history) {
+  if (!history.length) return '';
+  const lines = history.map((turn) => `${turn.role === 'user' ? 'Customer' : 'Assistant'}: ${turn.content}`);
+  return `Recent conversation history (context for follow-up questions only; still respond with a single JSON object):\n${lines.join('\n')}`;
+}
+
 const HUMAN_HANDOFF_REQUEST = /\b(?:(?:can|muon|cho|xin)\s+)?(?:gap|chuyen|ket noi|noi chuyen|lien he)\s+(?:voi\s+|sang\s+|cho\s+|den\s+|toi\s+)?(?:nhan vien|tu van vien|ho tro vien|tong dai vien|nguoi that|cskh|support|agent|human)\b|\b(?:talk|speak|connect|transfer)\s+(?:me\s+)?(?:to|with)\s+(?:a\s+)?(?:human|real person|live agent|support agent|agent|representative|staff)\b/;
 
 function requestsHumanAgent(customerMessage) {
@@ -160,10 +166,11 @@ async function askAI(customerMessage, context = {}) {
 
   const runtimeContext = buildRuntimeContext();
   const history = sanitizeHistory(context.history);
+  const historyBlock = formatHistoryBlock(history);
   let messages = [
     { role: 'system', content: SYSTEM_PROMPT },
     { role: 'system', content: runtimeContext },
-    ...history,
+    ...(historyBlock ? [{ role: 'system', content: historyBlock }] : []),
     { role: 'user', content: customerMessage },
   ];
   const documentQuestion = ragDb.enabled && (context.documentId || ragStore.refersToFile(customerMessage)
@@ -206,7 +213,7 @@ async function askAI(customerMessage, context = {}) {
         messages = [
           { role: 'system', content: DOCUMENT_SYSTEM_PROMPT },
           { role: 'system', content: runtimeContext },
-          ...history,
+          ...(historyBlock ? [{ role: 'system', content: historyBlock }] : []),
           {
             role: 'user',
             content: MESSAGES.bridge.documentExcerpts(

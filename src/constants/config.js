@@ -188,6 +188,11 @@ const ENV = Object.freeze({
   get aiJsonMode() { return process.env.AI_JSON_MODE !== 'false'; },
   // Opt-in public weather/Wikipedia live lookup; off by default so support/RAG queries are not intercepted.
   get aiLiveLookup() { return process.env.AI_LIVE_LOOKUP === 'true'; },
+  // Controls whether Cloud RAG appends `• filename` bullets to replies: 'focused' (default), 'all', or 'none'.
+  get ragShowSources() {
+    const raw = String(process.env.RAG_SHOW_SOURCES || 'focused').trim().toLowerCase();
+    return ['focused', 'all', 'none'].includes(raw) ? raw : 'focused';
+  },
   // Short-term per-customer conversation turns (messages, user+assistant) kept in RAM; 0 disables history.
   get aiHistoryMaxTurns() {
     const raw = process.env.AI_HISTORY_MAX_TURNS;

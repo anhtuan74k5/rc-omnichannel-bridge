@@ -156,7 +156,7 @@ function start(notify) {
   const poll = () => {
     if (stopped || current) return;
     current = processNext(notify)
-      .catch(() => console.error('[rag] Worker could not access its queue.'))
+      .catch((error) => console.error('[rag] Worker could not access its queue:', error?.code || error?.message || 'unknown'))
       .finally(() => { current = null; });
   };
   const timer = setInterval(poll, 2000);

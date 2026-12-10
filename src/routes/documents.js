@@ -127,7 +127,11 @@ router.post('/documents/query', authenticate, requireRag, async (req, res) => {
         aiResult = { handled: false, error: 'AI is disabled.' };
       } else {
         try {
-          aiResult = await ai.askAI(question, { platform: 'admin', platformUserId: 'shared-preview' });
+          aiResult = await ai.askAI(question, {
+            platform: 'admin',
+            platformUserId: 'shared-preview',
+            showSources: true,
+          });
         } catch (aiErr) {
           aiResult = { handled: false, error: aiErr.message || 'AI request failed.' };
         }

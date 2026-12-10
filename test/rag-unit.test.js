@@ -293,10 +293,11 @@ test('rag answers: buildRetrievalQuery enriches follow-ups and prepare injects h
 
   assert.equal(retrieveQueries.length, 1);
   assert.match(retrieveQueries[0], /máy lọc không khí Pro/);
-  assert.equal(prepared.messages.length, 5);
+  assert.equal(prepared.messages.length, 4);
   assert.equal(prepared.messages[1].role, 'system');
-  assert.deepEqual(prepared.messages[2], history[0]);
-  assert.deepEqual(prepared.messages[3], history[1]);
+  assert.equal(prepared.messages[2].role, 'system');
+  assert.match(prepared.messages[2].content, /Customer: Chính sách bảo hành máy lọc không khí Pro/);
+  assert.match(prepared.messages[2].content, /Assistant: Máy lọc không khí Pro được bảo hành 24 tháng/);
   const payload = JSON.parse(prepared.messages.at(-1).content);
   assert.equal(payload.question, 'Còn phí thay lõi thì sao?');
 });
@@ -382,4 +383,45 @@ test('rag answers: findDocumentByName handles exact, partial, ambiguous and tran
   assert.equal(ragAnswers.findDocumentByName(docs, 'temp.txt').match, null);
   assert.equal(ragAnswers.findDocumentByName(docs, 'old.txt').match, null);
   assert.equal(ragAnswers.findDocumentByName(docs, '').match, null);
+});
+
+test('rag answers: RAG_SHOW_SOURCES hides internal shared filenames by default and defangs .md TLD links', (t) => {
+  const prev = process.env.RAG_SHOW_SOURCES;
+  t.after(() => {
+    if (prev === undefined) delete process.env.RAG_SHOW_SOURCES;
+    else process.env.RAG_SHOW_SOURCES = prev;
+  });
+
+  const sharedPrepared = {
+    focused: false,
+    showSources: false,
+    excerpts: [
+      { filename: 'chinh-sach-bao-hanh.md', page: null, text: 'Bảo hành 24 tháng.' },
+      { filename: 'bang-gia.csv', page: null, text: 'AirPure Pro 5490000' },
+    ],
+  };
+  const decision = { handled: true, kind: 'document', reply: 'Bảo hành 24 tháng.', sources: [1, 2] };
+
+  // Default ('focused'): unfocused shared KB replies omit raw filenames while still validating sources.
+  delete process.env.RAG_SHOW_SOURCES;
+  assert.deepEqual(ragAnswers.render(decision, sharedPrepared), { handled: true, reply: 'Bảo hành 24 tháng.' });
+  assert.deepEqual(ragAnswers.render({ ...decision, sources: [99] }, sharedPrepared), { handled: false });
+
+  // Admin preview override (`showSources: true`) or `RAG_SHOW_SOURCES=all` shows sources and defangs .md TLD.
+  const preview = ragAnswers.render(decision, { ...sharedPrepared, showSources: true });
+  assert.equal(preview.handled, true);
+  assert.match(preview.reply, /chinh-sach-bao-hanh\.\u2060md/);
+  assert.match(preview.reply, /bang-gia\.csv/);
+
+  // `RAG_SHOW_SOURCES=none` hides citations even when focused.
+  process.env.RAG_SHOW_SOURCES = 'none';
+  assert.deepEqual(
+    ragAnswers.render(decision, { ...sharedPrepared, focused: true }),
+    { handled: true, reply: 'Bảo hành 24 tháng.' }
+  );
+
+  // TLD defanging only touches TLD-colliding extensions like .md/.io, not .pdf/.csv/.txt.
+  assert.equal(ragAnswers.defangFilenameTld('policy.md'), 'policy.\u2060md');
+  assert.equal(ragAnswers.defangFilenameTld('policy.pdf'), 'policy.pdf');
+  assert.equal(ragAnswers.defangFilenameTld('prices.csv'), 'prices.csv');
 });

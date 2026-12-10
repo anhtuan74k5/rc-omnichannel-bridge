@@ -1,6 +1,13 @@
 const db = require('./db');
 const store = require('./store');
+const { ENV } = require('../../constants/config');
 const { normalizeForIntent } = require('../documents');
+
+// Extensions that collide with real internet TLDs (.md = Moldova, .io, .ai, etc.)
+// get auto-linkified by Telegram unless separated with an invisible Word Joiner.
+function defangFilenameTld(filename) {
+  return String(filename || '').replace(/(?<=[^\s/])\.(md|ai|io|me|tv|co|py|sh|rs|go|cc|gg)$/i, '.\u2060$1');
+}
 
 const PROMPT = `You answer customer questions using evidence from permitted documents.
 The final user message is a JSON object containing a question and excerpts. Prior conversation
@@ -13,6 +20,9 @@ excerpts do not support it, ask one useful question or hand off. If no particula
 selected, you may answer simple unrelated questions or configured business context facts without
 sources using kind "general". Never invent current facts or business claims. For an action
 requiring staff or when asked for a human, hand off. Reply in the customer's language.
+When replying in Vietnamese, use a consistent, warm customer-support tone (refer to yourself as
+"mình" and the customer as "bạn", avoiding stiff "tôi"). Write clean plain text without Markdown
+markers such as **bold** or # headings.
 When summarizing from excerpts, describe the coverage accurately.
 Return exactly one JSON object, using one of these forms:
 {"handled":true,"kind":"document","reply":"answer","sources":[1]}
@@ -40,7 +50,7 @@ function formatDocumentList(documents, focusedId = null) {
   const lines = ['Danh sách tài liệu của bạn:'];
   for (const doc of shown) {
     const active = focusedId && doc.id === focusedId ? ' (đang chọn)' : '';
-    lines.push(`${iconFor(doc.status)} ${doc.filename} — ${labelFor(doc.status)}${active}`);
+    lines.push(`${iconFor(doc.status)} ${defangFilenameTld(doc.filename)} — ${labelFor(doc.status)}${active}`);
   }
   if (visible.length > shown.length) {
     lines.push(`… và ${visible.length - shown.length} tài liệu khác.`);
@@ -99,6 +109,12 @@ function buildRetrievalQuery(question, history) {
   return `${lastUser.content.slice(0, 260)}\n${clean}`;
 }
 
+function formatHistoryBlock(history) {
+  if (!history.length) return '';
+  const lines = history.map((turn) => `${turn.role === 'user' ? 'Customer' : 'Assistant'}: ${turn.content}`);
+  return `Recent conversation history (context for follow-up questions only; still respond with exactly one JSON object):\n${lines.join('\n')}`;
+}
+
 async function prepare(question, context) {
   if (!db.enabled) return null;
   const owner = context.platform === 'telegram' && context.privateChat
@@ -130,8 +146,9 @@ async function prepare(question, context) {
   if (context.runtimeContext) {
     messages.push({ role: 'system', content: context.runtimeContext });
   }
-  for (const turn of history) {
-    messages.push(turn);
+  const historyBlock = formatHistoryBlock(history);
+  if (historyBlock) {
+    messages.push({ role: 'system', content: historyBlock });
   }
   messages.push({
     role: 'user',
@@ -144,6 +161,7 @@ async function prepare(question, context) {
   return {
     excerpts,
     focused: Boolean(focused),
+    showSources: Boolean(context.showSources),
     messages,
   };
 }
@@ -160,15 +178,22 @@ function render(decision, prepared) {
     || !decision.sources.every((index) => Number.isInteger(index) && prepared.excerpts[index - 1])) {
     return { handled: false };
   }
+  const mode = prepared.showSources ? 'all' : ENV.ragShowSources;
+  const shouldRenderSources = mode === 'all' || (mode === 'focused' && prepared.focused);
+  if (!shouldRenderSources) {
+    return { handled: true, reply };
+  }
   const sources = [...new Set(decision.sources.map((index) => {
     const { filename, page } = prepared.excerpts[index - 1];
-    return page ? `${filename}, p. ${page}` : filename;
+    const safeName = defangFilenameTld(filename);
+    return page ? `${safeName}, p. ${page}` : safeName;
   }))];
   return { handled: true, reply: `${reply}\n\n${sources.map((source) => `• ${source}`).join('\n')}` };
 }
 
 module.exports = {
   buildRetrievalQuery,
+  defangFilenameTld,
   findDocumentByName,
   formatDocumentList,
   isChitchatWithoutDocIntent,
