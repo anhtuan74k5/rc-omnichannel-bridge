@@ -1,4 +1,5 @@
 const express = require('express');
+const ai = require('../knowledge/ai');
 const documents = require('../knowledge/documents');
 const ragDb = require('../knowledge/rag/db');
 const rag = require('../knowledge/rag/store');
@@ -98,6 +99,47 @@ router.post('/documents/:id/reindex', authenticate, requireRag, async (req, res)
   try {
     const queued = await rag.reindex(req.params.id);
     res.status(queued ? 202 : 409).json({ success: queued });
+  } catch (error) {
+    handleRagError(res, error);
+  }
+});
+
+// Admin-only preview of shared-scope RAG retrieval (and optional AI answer).
+// Never searches private Telegram customer documents.
+router.post('/documents/query', authenticate, requireRag, async (req, res) => {
+  try {
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    if (!question || question.length > 1000) {
+      throw new rag.InputError('Provide a question between 1 and 1000 characters.');
+    }
+    const askAi = req.body?.askAi === true;
+    const started = Date.now();
+    const focused = await rag.currentDocument(null, question, {});
+    const readyFocused = focused && focused.status === 'ready' ? focused : null;
+    const summary = Boolean(readyFocused)
+      && /\b(tom tat|summari[sz]e|summary|noi dung chinh)\b/.test(documents.normalizeForIntent(question));
+    const excerpts = summary
+      ? await rag.summarize(null, readyFocused)
+      : await rag.retrieve(null, question, readyFocused);
+    let aiResult = null;
+    if (askAi) {
+      if (!ai.isEnabled()) {
+        aiResult = { handled: false, error: 'AI is disabled.' };
+      } else {
+        try {
+          aiResult = await ai.askAI(question, { platform: 'admin', platformUserId: 'shared-preview' });
+        } catch (aiErr) {
+          aiResult = { handled: false, error: aiErr.message || 'AI request failed.' };
+        }
+      }
+    }
+    res.json({
+      success: true,
+      elapsedMs: Date.now() - started,
+      selectedDocument: readyFocused?.filename ?? null,
+      excerpts,
+      ...(askAi ? { ai: aiResult } : {}),
+    });
   } catch (error) {
     handleRagError(res, error);
   }

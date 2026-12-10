@@ -10,8 +10,9 @@ In a private Telegram chat, a file upload or an explicit choice by filename sets
 the active document for the current Rocket.Chat room. Follow-ups such as “this file”
 or “page 2” use that room's selection. A new room starts with no active document.
 The same Telegram user can still choose an earlier private document by filename,
-or type `/files` (or `/docs`) to list their uploaded private documents and see
-which one is currently selected in the room.
+type `/files` (or `/docs`) to list their uploaded private documents and see
+which one is currently selected in the room, or type `/delete <filename>` to
+delete one of their own private documents.
 
 ## Provisioning
 
@@ -114,7 +115,8 @@ Use the shared scope for reference material approved for customer-facing answers
 
 | Request | Purpose |
 | --- | --- |
-| `GET /admin/documents` | Web UI for uploading, monitoring, reindexing and deleting `shared` company documents |
+| `GET /admin/documents` | Web UI for uploading, replacing, testing RAG queries, reindexing and deleting `shared` company documents |
+| `POST /documents/query` | Admin-only preview of `shared`-scope RAG excerpts (and optional AI answer) |
 | `POST /documents/upload` | JSON with scope, `filename` and `content` for text |
 | `POST /documents/upload/file?scope=shared&filename=policy.pdf` | Raw file body with `Content-Type: application/octet-stream` |
 | `GET /documents?scope=shared` | List documents and their current indexing status |

@@ -584,7 +584,8 @@ either, so text sent with a file arrives as a separate message right after the f
 | `POST` | `/webhook/rocketchat` | Rocket.Chat Omnichannel events (needs `ROCKETCHAT_WEBHOOK_SECRET`) |
 | `POST` | `/documents/upload` | Upload a document for one customer (or `scope=shared`) |
 | `GET` | `/documents` | List documents in a scope |
-| `GET` | `/admin/documents` | Built-in web UI to manage `scope=shared` company documents (sign in with `ADMIN_API_KEY`) |
+| `POST` | `/documents/query` | Admin-only preview of `shared`-scope RAG search (and optional AI answer) |
+| `GET` | `/admin/documents` | Built-in web UI to manage, replace and test `scope=shared` company documents (sign in with `ADMIN_API_KEY`) |
 
 `GET /health` returns these fields, and none of them is a secret:
 

@@ -1,4 +1,5 @@
 const express = require('express');
+const ragDb = require('../knowledge/rag/db');
 
 const router = express.Router();
 
@@ -15,7 +16,7 @@ const ADMIN_HTML = `<!doctype html>
     }
     * { box-sizing: border-box; }
     body { margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; background: var(--bg); color: var(--text); line-height: 1.5; }
-    .wrap { max-width: 960px; margin: 32px auto; padding: 0 16px; }
+    .wrap { max-width: 980px; margin: 32px auto; padding: 0 16px; }
     h1 { font-size: 1.5rem; margin: 0 0 6px; }
     .sub { color: var(--muted); font-size: 0.92rem; margin: 0 0 20px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 18px; }
@@ -48,8 +49,11 @@ const ADMIN_HTML = `<!doctype html>
     .badge.ready { background: rgba(34,197,94,.16); color: #86efac; }
     .badge.pending { background: rgba(245,158,11,.16); color: #fcd34d; }
     .badge.failed { background: rgba(239,68,68,.16); color: #fca5a5; }
-    .actions { display: flex; gap: 6px; justify-content: flex-end; }
+    .actions { display: flex; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
     .actions button { padding: 5px 10px; font-size: 0.82rem; }
+    .preview-box { margin-top: 12px; padding: 12px; border-radius: 8px; background: #0b1220; border: 1px solid var(--border); white-space: pre-wrap; font-size: 0.92rem; }
+    .excerpt { margin-top: 8px; padding: 10px 12px; border-radius: 8px; background: #0b1220; border: 1px solid var(--border); font-size: 0.88rem; }
+    .excerpt-head { color: var(--accent); font-weight: 600; margin-bottom: 4px; font-size: 0.83rem; }
     .hidden { display: none; }
   </style>
 </head>
@@ -79,6 +83,7 @@ const ADMIN_HTML = `<!doctype html>
           <p><strong>Kéo thả file vào đây</strong> hoặc bấm để chọn file</p>
           <p class="hint">Hỗ trợ: PDF, DOCX, TXT, MD, CSV, TSV, JSON (tối đa theo RAG_MAX_FILE_BYTES)</p>
           <input id="fileInput" type="file" multiple accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json" class="hidden" />
+          <input id="replaceInput" type="file" accept=".pdf,.docx,.txt,.md,.csv,.tsv,.json" class="hidden" />
         </div>
         <div id="uploadMsg" class="msg"></div>
       </div>
@@ -101,6 +106,21 @@ const ADMIN_HTML = `<!doctype html>
           <tbody id="docRows"></tbody>
         </table>
       </div>
+
+      <div class="card">
+        <div class="row" style="justify-content: space-between; margin-bottom: 10px;">
+          <strong>Kiểm thử tìm kiếm & hỏi đáp RAG (scope=shared)</strong>
+          <span id="queryMeta" class="hint"></span>
+        </div>
+        <div class="row">
+          <input id="queryInput" type="text" placeholder="Nhập câu hỏi thử của khách hàng (vd: Chính sách đổi trả bao nhiêu ngày?)..." />
+          <button id="searchOnlyBtn" class="secondary" type="button">Tìm đoạn liên quan</button>
+          <button id="askAiBtn" type="button">Hỏi thử AI + RAG</button>
+        </div>
+        <div id="queryMsg" class="msg"></div>
+        <div id="aiPreview" class="preview-box hidden"></div>
+        <div id="excerptList"></div>
+      </div>
     </div>
   </div>
 
@@ -115,7 +135,14 @@ const ADMIN_HTML = `<!doctype html>
     const summaryText = document.getElementById('summaryText');
     const dropzone = document.getElementById('dropzone');
     const fileInput = document.getElementById('fileInput');
+    const replaceInput = document.getElementById('replaceInput');
+    const queryInput = document.getElementById('queryInput');
+    const queryMsg = document.getElementById('queryMsg');
+    const queryMeta = document.getElementById('queryMeta');
+    const aiPreview = document.getElementById('aiPreview');
+    const excerptList = document.getElementById('excerptList');
     let pollTimer = null;
+    let pendingReplaceDoc = null;
 
     function getKey() { return sessionStorage.getItem(STORAGE_KEY) || ''; }
     function setMsg(el, text, cls) { el.textContent = text; el.className = 'msg' + (cls ? ' ' + cls : ''); }
@@ -187,6 +214,12 @@ const ADMIN_HTML = `<!doctype html>
           const tdAct = document.createElement('td');
           const act = document.createElement('div'); act.className = 'actions';
 
+          if (doc.status === 'ready') {
+            const repBtn = document.createElement('button');
+            repBtn.type = 'button'; repBtn.className = 'secondary'; repBtn.textContent = 'Thay thế';
+            repBtn.onclick = () => { pendingReplaceDoc = doc; replaceInput.click(); };
+            act.appendChild(repBtn);
+          }
           if (doc.status === 'ready' || doc.status === 'failed') {
             const reBtn = document.createElement('button');
             reBtn.type = 'button'; reBtn.className = 'secondary'; reBtn.textContent = 'Đọc lại';
@@ -210,13 +243,14 @@ const ADMIN_HTML = `<!doctype html>
       return true;
     }
 
-    async function uploadFiles(fileList) {
+    async function uploadFiles(fileList, replacesId) {
       const files = Array.from(fileList || []);
       if (!files.length) return;
       for (const file of files) {
-        setMsg(uploadMsg, 'Đang tải lên "' + file.name + '"...', '');
+        setMsg(uploadMsg, (replacesId ? 'Đang tải bản thay thế "' : 'Đang tải lên "') + file.name + '"...', '');
         const buf = await file.arrayBuffer();
-        const url = '/documents/upload/file?scope=shared&filename=' + encodeURIComponent(file.name);
+        let url = '/documents/upload/file?scope=shared&filename=' + encodeURIComponent(file.name);
+        if (replacesId) url += '&replaces=' + encodeURIComponent(replacesId);
         const res = await apiFetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
@@ -229,7 +263,9 @@ const ADMIN_HTML = `<!doctype html>
           return;
         }
       }
-      setMsg(uploadMsg, 'Đã đưa ' + files.length + ' file vào hàng đợi xử lý.', 'ok');
+      setMsg(uploadMsg, replacesId
+        ? 'Đã xếp hàng bản thay thế (bản cũ vẫn phục vụ tới khi bản mới sẵn sàng).'
+        : ('Đã đưa ' + files.length + ' file vào hàng đợi xử lý.'), 'ok');
       await loadDocs();
     }
 
@@ -246,6 +282,59 @@ const ADMIN_HTML = `<!doctype html>
       const data = await res.json().catch(() => ({}));
       setMsg(uploadMsg, res.ok ? 'Đang xóa "' + doc.filename + '"...' : (data.error || 'Không thể xóa file.'), res.ok ? 'ok' : 'err');
       await loadDocs();
+    }
+
+    async function runPreviewQuery(askAi) {
+      const question = queryInput.value.trim();
+      if (!question) { setMsg(queryMsg, 'Vui lòng nhập câu hỏi cần kiểm thử.', 'err'); return; }
+      setMsg(queryMsg, askAi ? 'Đang tìm tài liệu và hỏi AI...' : 'Đang tìm đoạn tài liệu liên quan...', '');
+      queryMeta.textContent = '';
+      aiPreview.classList.add('hidden');
+      excerptList.replaceChildren();
+      const res = await apiFetch('/documents/query', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question, askAi }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.success) {
+        setMsg(queryMsg, data.error || ('HTTP ' + res.status), 'err');
+        return;
+      }
+      const excerpts = data.excerpts || [];
+      setMsg(queryMsg, 'Hoàn tất.', 'ok');
+      queryMeta.textContent = (data.selectedDocument ? ('File chọn: ' + data.selectedDocument + ' • ') : '')
+        + excerpts.length + ' đoạn khớp • ' + data.elapsedMs + ' ms';
+      if (askAi && data.ai) {
+        aiPreview.classList.remove('hidden');
+        if (data.ai.error) {
+          aiPreview.textContent = 'AI lỗi: ' + data.ai.error;
+        } else if (data.ai.handled && data.ai.reply) {
+          aiPreview.textContent = '🤖 Trả lời AI:\n' + data.ai.reply;
+        } else {
+          aiPreview.textContent = '⚠️ AI quyết định chuyển nhân viên hỗ trợ (handled: false).';
+        }
+      }
+      if (!excerpts.length) {
+        const empty = document.createElement('div');
+        empty.className = 'hint';
+        empty.style.marginTop = '8px';
+        empty.textContent = 'Không tìm thấy đoạn nào khớp trong kho shared.';
+        excerptList.appendChild(empty);
+      } else {
+        excerpts.forEach((ex, i) => {
+          const box = document.createElement('div');
+          box.className = 'excerpt';
+          const head = document.createElement('div');
+          head.className = 'excerpt-head';
+          head.textContent = '#' + (i + 1) + ' • ' + ex.filename + (ex.page ? (', trang ' + ex.page) : '');
+          const body = document.createElement('div');
+          body.style.whiteSpace = 'pre-wrap';
+          body.textContent = ex.text;
+          box.append(head, body);
+          excerptList.appendChild(box);
+        });
+      }
     }
 
     document.getElementById('loginBtn').onclick = async () => {
@@ -274,6 +363,17 @@ const ADMIN_HTML = `<!doctype html>
       uploadFiles(e.dataTransfer.files);
     });
     fileInput.onchange = () => { uploadFiles(fileInput.files); fileInput.value = ''; };
+    replaceInput.onchange = () => {
+      const doc = pendingReplaceDoc;
+      pendingReplaceDoc = null;
+      if (doc && replaceInput.files && replaceInput.files.length) {
+        uploadFiles([replaceInput.files[0]], doc.id);
+      }
+      replaceInput.value = '';
+    };
+    document.getElementById('searchOnlyBtn').onclick = () => runPreviewQuery(false);
+    document.getElementById('askAiBtn').onclick = () => runPreviewQuery(true);
+    queryInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runPreviewQuery(true); });
 
     if (getKey()) loadDocs();
   </script>
@@ -281,13 +381,22 @@ const ADMIN_HTML = `<!doctype html>
 </html>
 `;
 
+const DISABLED_HTML = `<!doctype html>
+<html lang="vi">
+<head><meta charset="utf-8" /><title>Cloud RAG đang tắt</title></head>
+<body style="font-family:system-ui,sans-serif;background:#0f172a;color:#f1f5f9;padding:40px;max-width:680px;margin:0 auto;">
+  <h1>Kho Tài Liệu Doanh Nghiệp (Cloud RAG)</h1>
+  <p>Cloud RAG hiện đang tắt (<code>RAG_ENABLED=false</code>). Hãy bật <code>RAG_ENABLED=true</code> và cấu hình Supabase + Ollama trong <code>.env</code> để sử dụng trang quản trị này.</p>
+</body>
+</html>`;
+
 router.get('/admin/documents', (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader(
     'Content-Security-Policy',
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
   );
-  res.type('html').send(ADMIN_HTML);
+  res.type('html').send(ragDb.enabled ? ADMIN_HTML : DISABLED_HTML);
 });
 
 module.exports = router;
