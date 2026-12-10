@@ -184,6 +184,8 @@ const ENV = Object.freeze({
   aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS || DEFAULTS.aiTimeoutMs),
   // Ask the provider for a JSON object (response_format); 'false' if it cannot.
   get aiJsonMode() { return process.env.AI_JSON_MODE !== 'false'; },
+  // Opt-in public weather/Wikipedia live lookup; off by default so support/RAG queries are not intercepted.
+  get aiLiveLookup() { return process.env.AI_LIVE_LOOKUP === 'true'; },
   // Longest answer the model may produce; 0 leaves the provider's default.
   get aiMaxTokens() { return Math.max(0, Math.floor(numberOr(process.env.AI_MAX_TOKENS, DEFAULTS.aiMaxTokens))); },
   // After a handoff or an agent reply the AI stays silent in that room for this long.

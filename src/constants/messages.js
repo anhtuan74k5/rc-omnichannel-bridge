@@ -43,14 +43,13 @@ const MESSAGES = {
   },
   ai: {
     handoffDefault: "I don't have enough information to answer accurately. I've forwarded your message to a support agent. Please wait a moment.",
-    start: 'Hello! I can answer simple questions, check the weather, look up some current information, read PDF/DOCX/text documents you send, or connect you with a support agent when needed.',
+    start: 'Xin chào! Mình là trợ lý AI hỗ trợ khách hàng. Bạn có thể hỏi về chính sách/dịch vụ, gửi tài liệu (PDF, DOCX, TXT...) để mình đọc giúp, hoặc nhắn để kết nối với nhân viên hỗ trợ khi cần.',
     help: [
-      'You can send a question directly, for example:',
-      '- What is the weather like in Hanoi today?',
-      '- Who is the current president of the United States?',
-      '- Summarize the file I just sent',
-      '- Connect me with a support agent',
-      'The bot currently reads text messages and PDF/DOCX/text documents.',
+      'Bạn có thể nhắn câu hỏi trực tiếp hoặc dùng các lệnh sau:',
+      '- Gửi file PDF, DOCX, TXT, MD, CSV, TSV, JSON để hỏi đáp và tóm tắt nội dung',
+      '- /files (hoặc /docs) — xem danh sách tài liệu đã gửi và file đang chọn',
+      '- /bot — bật lại trợ lý AI sau khi trao đổi với nhân viên',
+      '- Nhắn "gặp nhân viên" bất cứ lúc nào để chuyển sang hỗ trợ viên',
     ].join('\n'),
     systemPrompt: `You are an AI customer-support assistant for a business.
 Your job is to resolve common customer questions, collect useful context, and

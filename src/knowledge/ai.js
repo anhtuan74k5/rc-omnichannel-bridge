@@ -34,67 +34,6 @@ const AI_BASE_URL = ENV.aiBaseUrl;
 const AI_MODEL = ENV.aiModel;
 const AI_BUSINESS_CONTEXT = ENV.aiBusinessContext;
 
-/* const SYSTEM_PROMPT = `You are an AI customer-support assistant for a business.
-Your job is to resolve common customer questions, collect useful context, and
-route to a human only when automation is not appropriate.
-
-Rules:
-- Reply in the same language as the customer.
-- Keep replies concise, friendly, and practical.
-- Answer greetings, thanks, simple arithmetic, and low-risk general questions
-  directly when you are confident.
-- Answer simple stable general-knowledge questions, definitions, translations,
-  short writing help, and basic reasoning questions when you are confident.
-- Answer business-specific facts such as products, opening hours, prices,
-  policies, addresses, promotions, and contact details only if they are present
-  in the provided business context, document excerpts, or customer message.
-- Never invent business details and never output placeholder text.
-- For unclear support requests, ask one specific clarifying question instead of
-  handing off immediately.
-- For harmless off-topic small talk, answer briefly. For broad off-topic tasks,
-  gently redirect toward product/service support.
-- Do not claim access to live/current data, private account data, order data, or
-  internal systems unless it is provided in the message. You may use the
-  provided current date/time context for date/time questions, but not for live
-  news, weather, politics, market prices, or external facts that can change.
-- For current or fast-changing external facts, say you do not have live lookup
-  access and suggest checking an official/current source. Do not hand off unless
-  it is related to the business support case.
-- Signal handoff only when the customer asks for a human, or the request needs
-  human judgment/action such as billing disputes, refunds, complaints, account
-  access, security incidents, legal/medical/financial advice, or complex
-  troubleshooting.
-
-Respond ONLY with a JSON object, no other text:
-{"handled": true, "reply": "your answer here"}
-or
-{"handled": false}`; */
-
-/* const DOCUMENT_SYSTEM_PROMPT = `You are an AI customer-support assistant for a business.
-The customer has uploaded private documents. Use the provided document excerpts
-when they are relevant to the customer's question.
-
-Rules:
-- Reply in the same language as the customer.
-- If the answer is clearly supported by the excerpts, answer directly and
-  concisely.
-- Never invent business details and never output placeholder text.
-- If the customer appears to be asking about the document but the excerpts are
-  not enough, ask one specific clarifying question if that can recover the
-  conversation.
-- If the document question still cannot be answered safely, signal handoff.
-- For greetings, thanks, simple arithmetic, and clearly off-topic questions, use
-  the normal support behavior: answer simple stable questions or redirect
-  politely instead of pretending the document contains the answer.
-- For current or fast-changing external facts, say you do not have live lookup
-  access and suggest checking an official/current source.
-- Never mention internal chunk ids.
-
-Respond ONLY with a JSON object, no other text:
-{"handled": true, "reply": "your answer here"}
-or
-{"handled": false}`; */
-
 const SYSTEM_PROMPT = MESSAGES.ai.systemPrompt;
 const DOCUMENT_SYSTEM_PROMPT = MESSAGES.ai.documentSystemPrompt;
 
@@ -131,11 +70,11 @@ function buildRuntimeContext() {
 
 function getStaticReply(customerMessage) {
   const text = String(customerMessage || '').trim().toLowerCase();
-  if (text === '/start' || text === 'start') {
+  if (/^\/start(?:@\w+)?$/.test(text)) {
     return MESSAGES.ai.start;
   }
 
-  if (text === '/help' || text === 'help') {
+  if (/^\/help(?:@\w+)?$/.test(text)) {
     return MESSAGES.ai.help;
   }
 
@@ -199,14 +138,17 @@ async function askAI(customerMessage, context = {}) {
     return { handled: false };
   }
 
+  const runtimeContext = buildRuntimeContext();
   let messages = [
     { role: 'system', content: SYSTEM_PROMPT },
-    { role: 'system', content: buildRuntimeContext() },
+    { role: 'system', content: runtimeContext },
     { role: 'user', content: customerMessage },
   ];
   const documentQuestion = ragDb.enabled && (context.documentId || ragStore.refersToFile(customerMessage)
     || /\.(?:pdf|docx|txt|md|csv|tsv|json)\b/i.test(customerMessage));
-  const liveContext = documentQuestion ? null : await liveLookup.getLiveContext(customerMessage);
+  const liveContext = ENV.aiLiveLookup && !documentQuestion
+    ? await liveLookup.getLiveContext(customerMessage)
+    : null;
   if (liveContext && liveContext.directReply) {
     console.log('[ai] Live lookup returned a direct reply.');
     return { handled: true, reply: liveContext.directReply };
@@ -220,7 +162,7 @@ async function askAI(customerMessage, context = {}) {
   }
 
   const prepared = !liveContext && context.platform && context.platformUserId
-    ? await ragAnswers.prepare(customerMessage, context) : null;
+    ? await ragAnswers.prepare(customerMessage, { ...context, runtimeContext }) : null;
   if (prepared?.directReply) return { handled: true, reply: prepared.directReply };
   if (prepared) {
     messages = prepared.messages;
@@ -241,7 +183,7 @@ async function askAI(customerMessage, context = {}) {
         );
         messages = [
           { role: 'system', content: DOCUMENT_SYSTEM_PROMPT },
-          { role: 'system', content: buildRuntimeContext() },
+          { role: 'system', content: runtimeContext },
           {
             role: 'user',
             content: MESSAGES.bridge.documentExcerpts(
@@ -258,17 +200,17 @@ async function askAI(customerMessage, context = {}) {
   log.info('[ai] Asking AI to handle a message', { length: String(customerMessage).length });
   const useJsonMode = Boolean(prepared) || ENV.aiJsonMode;
   let res = await requestCompletion(messages, useJsonMode);
-  let data = await res.json();
+  let data = await res.json().catch(() => null);
   if (useJsonMode && rejectsJsonMode(res.status, data)) {
     log.warn('[ai] Provider rejected response_format, retrying without it');
     res = await requestCompletion(messages, false);
-    data = await res.json();
+    data = await res.json().catch(() => null);
   }
   if (!res.ok) {
     throw new Error(prepared ? `AI API returned HTTP ${res.status}.` : ERRORS.ai.api(res.status, data));
   }
 
-  const choice = (data.choices && data.choices[0]) || {};
+  const choice = (data && data.choices && data.choices[0]) || {};
   const content = String((choice.message && choice.message.content) || '');
   // Lengths only: the answer may quote the customer or private documents.
   if (choice.finish_reason === 'length') {
@@ -280,7 +222,14 @@ async function askAI(customerMessage, context = {}) {
     log.warn('[ai] Could not parse AI response, defaulting to handoff', { length: content.length });
     return { handled: false };
   }
-  if (prepared) return ragAnswers.render(decision, prepared);
+  if (prepared) {
+    const rendered = ragAnswers.render(decision, prepared);
+    console.log(
+      `[ai] RAG decision: handled=${Boolean(rendered.handled)} kind=${decision.kind || 'none'}`
+      + ` sources=${Array.isArray(decision.sources) ? decision.sources.length : 0} focused=${prepared.focused}`
+    );
+    return rendered;
+  }
   console.log(`[ai] AI decision: handled=${Boolean(decision.handled)}`);
   return decision;
 }

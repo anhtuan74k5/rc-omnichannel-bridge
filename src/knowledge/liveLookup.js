@@ -275,7 +275,8 @@ async function resolveCountryEntityId(countryName) {
     return '';
   }
 
-  return data.search[0].id;
+  const id = String(data.search[0].id || '');
+  return /^Q\d+$/.test(id) ? id : '';
 }
 
 async function lookupPoliticalOffice(message) {
@@ -290,7 +291,7 @@ async function lookupPoliticalOffice(message) {
   }
 
   const countryId = await resolveCountryEntityId(countryName);
-  if (!countryId) return null;
+  if (!/^Q\d+$/.test(countryId)) return null;
 
   const wikipedia = await lookupPoliticalOfficeFromWikipedia(countryId, office);
   if (wikipedia) return wikipedia;
