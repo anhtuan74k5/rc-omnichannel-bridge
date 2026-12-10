@@ -19,6 +19,7 @@ Object.assign(process.env, {
   FB_GRAPH_BASE_URL: 'http://127.0.0.1:9',
   TELEGRAM_API_BASE_URL: 'http://127.0.0.1:9',
   AI_ENABLED: 'true',
+  RAG_ENABLED: 'false',
   AI_API_KEY: 'key',
   AI_BASE_URL: 'http://ai.test/v1',
   RATE_LIMIT_PER_MINUTE: '5',

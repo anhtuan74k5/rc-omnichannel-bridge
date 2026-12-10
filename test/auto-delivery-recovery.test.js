@@ -74,6 +74,7 @@ test.before(async () => {
     HTTP_TIMEOUT_MS: '300',
     ROCKETCHAT_MAX_MESSAGE_RETRIES: '3',
     AI_ENABLED: 'true',
+    RAG_ENABLED: 'false',
     AI_API_KEY: 'auto-del-ai-key',
     AI_BASE_URL: `http://127.0.0.1:${aiServer.address().port}`,
     AI_TIMEOUT_MS: '400',

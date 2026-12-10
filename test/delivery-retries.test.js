@@ -13,6 +13,7 @@ Object.assign(process.env, {
   ROCKETCHAT_USER_ID: 'agent-id',
   TELEGRAM_BOT_TOKEN: '1:test',
   AI_ENABLED: 'true',
+  RAG_ENABLED: 'false',
   AI_API_KEY: 'key',
   AI_BASE_URL: 'http://ai.test/v1',
 });

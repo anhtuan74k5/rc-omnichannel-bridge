@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 
 Object.assign(process.env, {
   AI_ENABLED: 'true',
+  RAG_ENABLED: 'false',
   AI_API_KEY: 'test-key',
   AI_BASE_URL: 'http://ai.test/v1',
   AI_JSON_MODE: '',

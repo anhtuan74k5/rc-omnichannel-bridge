@@ -11,6 +11,7 @@ const path = require('path');
 const mappingFile = path.join(os.tmpdir(), `p1-mapping-${process.pid}.json`);
 process.env.MAPPING_FILE = mappingFile;
 process.env.AI_ENABLED = 'true';
+process.env.RAG_ENABLED = 'false';
 process.env.AI_API_KEY = 'test-key';
 process.env.ROCKETCHAT_URL = 'http://rocketchat.test';
 process.env.ROCKETCHAT_AUTH_TOKEN = 'test-token';
