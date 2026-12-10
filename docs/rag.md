@@ -75,11 +75,20 @@ OpenAI-compatible `/v1/embeddings` endpoint (no API key needed, ~1.5 GB RAM).
 
 Plain HTTP is allowed for `localhost`, `127.0.0.1`, `[::1]`, `ollama`, and
 `host.docker.internal` (set `RAG_EMBEDDING_ALLOW_HTTP=true` for another private
-internal hostname). On CPU machines, you can tune `RAG_EMBEDDING_BATCH_SIZE`
-(default `16`), `RAG_EMBEDDING_TIMEOUT_MS` (default `60000` for indexing), and
-`RAG_EMBEDDING_QUERY_TIMEOUT_MS` (default `15000` for live queries). Changing
-either `RAG_EMBEDDING_BASE_URL` or `RAG_EMBEDDING_MODEL` changes the embedding
-profile, so run `POST /documents/:id/reindex` for existing documents afterwards.
+internal hostname). Docker Compose defaults `OLLAMA_KEEP_ALIVE=-1` and warms up
+the embedding model at bridge startup so the first query after idle stays fast.
+On CPU machines, you can tune `RAG_EMBEDDING_BATCH_SIZE` (default `16`),
+`RAG_EMBEDDING_TIMEOUT_MS` (default `60000` for indexing),
+`RAG_EMBEDDING_QUERY_TIMEOUT_MS` (default `15000` for live queries), and
+`RAG_MAX_DISTANCE` (default `0.55`). Changing either `RAG_EMBEDDING_BASE_URL` or
+`RAG_EMBEDDING_MODEL` changes the embedding profile, so run
+`POST /documents/:id/reindex` for existing documents afterwards.
+
+Short-term conversation memory (`AI_HISTORY_MAX_TURNS`, default `6`, and
+`AI_HISTORY_TTL_MINUTES`, default `30`) keeps recent turns in memory for follow-up
+questions and clears automatically on `/clear`, `/bot`, handoff, or agent takeover.
+Public weather/Wikipedia lookup is disabled by default (`AI_LIVE_LOOKUP=false`) so
+support and RAG queries are not intercepted.
 
 6. Set `AI_ENABLED=true` and `RAG_ENABLED=true`. For Telegram polling, configure a
    dedicated test bot and ensure one bridge consumes its updates. For Telegram
@@ -96,6 +105,8 @@ npm start
 
 ## Document lifecycle
 
+You can manage `scope=shared` company documents either through the built-in web UI
+at `GET /admin/documents` (sign in with `ADMIN_API_KEY`) or directly via the HTTP API.
 Use `Authorization: Bearer <ADMIN_API_KEY>` for these endpoints. Use
 `scope=shared` for company documents, or `platform=telegram&platformUserId=<id>`
 for a private Telegram document.
@@ -103,6 +114,7 @@ Use the shared scope for reference material approved for customer-facing answers
 
 | Request | Purpose |
 | --- | --- |
+| `GET /admin/documents` | Web UI for uploading, monitoring, reindexing and deleting `shared` company documents |
 | `POST /documents/upload` | JSON with scope, `filename` and `content` for text |
 | `POST /documents/upload/file?scope=shared&filename=policy.pdf` | Raw file body with `Content-Type: application/octet-stream` |
 | `GET /documents?scope=shared` | List documents and their current indexing status |

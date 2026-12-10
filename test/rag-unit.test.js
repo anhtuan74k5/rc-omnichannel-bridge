@@ -331,3 +331,34 @@ test('documents chunking: respects word/sentence boundaries, overlaps paragraphs
     assert.ok(chunk.content.startsWith(`${header}\n`), 'every CSV chunk should start with the header row');
   }
 });
+
+test('rag answers: pure greetings/thanks skip RAG retrieval when no document is focused', async (t) => {
+  for (const text of ['Xin chào', 'Xin chào shop', 'hello', 'Cảm ơn shop nhiều', 'Ok bạn', 'Dạ', 'Tạm biệt']) {
+    assert.equal(ragAnswers.isChitchatWithoutDocIntent(text), true, text);
+  }
+  for (const text of ['Chào shop, giá sản phẩm bao nhiêu?', 'Chính sách đổi trả thế nào?', 'Cho mình xem trang 2']) {
+    assert.equal(ragAnswers.isChitchatWithoutDocIntent(text), false, text);
+  }
+
+  const wasEnabled = ragDb.enabled;
+  ragDb.enabled = true;
+  t.after(() => { ragDb.enabled = wasEnabled; });
+
+  let retrieveCalls = 0;
+  t.mock.method(ragStore, 'currentDocument', async () => undefined);
+  t.mock.method(ragStore, 'retrieve', async () => {
+    retrieveCalls += 1;
+    return [];
+  });
+
+  const greetingPrepared = await ragAnswers.prepare('Xin chào shop', {
+    platform: 'telegram', platformUserId: 101, privateChat: true, roomId: 'r1',
+  });
+  assert.equal(retrieveCalls, 0);
+  assert.deepEqual(greetingPrepared.excerpts, []);
+
+  await ragAnswers.prepare('Chính sách bảo hành như thế nào?', {
+    platform: 'telegram', platformUserId: 101, privateChat: true, roomId: 'r1',
+  });
+  assert.equal(retrieveCalls, 1);
+});

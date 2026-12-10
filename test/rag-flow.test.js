@@ -271,3 +271,91 @@ test('multi-turn forwardToRocketChat records history, passes it on follow-up, an
   await deliverAgentMessages(entry, [{ _id: 'agent-msg-1', msg: 'Chào bạn, nhân viên hỗ trợ đây ạ.' }], false, { complete: true });
   assert.deepEqual(conversationMemory.getHistory('telegram', '701'), []);
 });
+
+test('/clear resets conversation memory and typing indicator runs only for non-static AI queries', async (t) => {
+  conversationMemory.clearAll();
+  t.after(() => conversationMemory.clearAll());
+
+  const sent = [];
+  const typingCalls = [];
+  let aiCalls = 0;
+  let rcCalls = 0;
+  const entry = mapping.getOrCreate('telegram', '702');
+  mapping.update(entry, { visitorToken: 'visitor_702', roomId: 'room-702', agentActiveAt: 0, aiHandoffAt: 0 });
+
+  t.mock.method(telegram, 'sendMessage', async (chatId, text) => sent.push({ chatId, text }));
+  t.mock.method(telegram, 'sendChatAction', async (chatId, action) => typingCalls.push({ chatId, action }));
+  t.mock.method(rocketchat, 'getOrCreateVisitor', async () => 'visitor_702');
+  t.mock.method(rocketchat, 'getOrCreateRoom', async () => 'room-702');
+  t.mock.method(rocketchat, 'sendMessageToRocketChat', async () => { rcCalls += 1; return { success: true, roomId: 'room-702' }; });
+  t.mock.method(ai, 'askAI', async () => { aiCalls += 1; return { handled: true, reply: 'Trả lời mẫu' }; });
+
+  conversationMemory.recordTurn('telegram', '702', 'Câu 1', 'Đáp 1');
+  await forwardToRocketChat('telegram', '702', 'TG 702', '/clear', { privateChat: true });
+  assert.deepEqual(conversationMemory.getHistory('telegram', '702'), []);
+  assert.equal(aiCalls, 0);
+  assert.equal(rcCalls, 0);
+  assert.equal(typingCalls.length, 0);
+  assert.match(sent[0].text, /Đã xóa ngữ cảnh/u);
+
+  // Static /help should not trigger typing indicator.
+  await forwardToRocketChat('telegram', '702', 'TG 702', '/help', { privateChat: true });
+  assert.equal(typingCalls.length, 0);
+
+  // Normal question triggers typing indicator while AI runs.
+  await forwardToRocketChat('telegram', '702', 'TG 702', 'Cho mình hỏi chính sách đổi trả', { privateChat: true });
+  assert.equal(typingCalls.length, 1);
+  assert.deepEqual(typingCalls[0], { chatId: '702', action: 'typing' });
+});
+
+test('GET /admin/documents serves CSP-protected HTML and GET /health exposes AI/RAG metrics', async (t) => {
+  const { app } = require('../src/app');
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+
+  const uiRes = await fetch(`http://127.0.0.1:${port}/admin/documents`);
+  assert.equal(uiRes.status, 200);
+  assert.match(uiRes.headers.get('content-type') || '', /text\/html/);
+  assert.equal(uiRes.headers.get('cache-control'), 'no-store');
+  assert.match(uiRes.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
+  const html = await uiRes.text();
+  assert.match(html, /Kho Tài Liệu Doanh Nghiệp/u);
+  assert.doesNotMatch(html, /fake-ai-key/);
+
+  const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
+  assert.equal(healthRes.status, 200);
+  const health = await healthRes.json();
+  assert.equal(health.status, 'ok');
+  assert.equal(typeof health.ai.handled, 'number');
+  assert.equal(typeof health.ai.handoff, 'number');
+  assert.equal(typeof health.ai.errors, 'number');
+});
+
+test('askAI: explicit human-agent request hands off immediately without calling LLM', async (t) => {
+  let fetchCalls = 0;
+  t.mock.method(global, 'fetch', async () => {
+    fetchCalls += 1;
+    return new Response(JSON.stringify({
+      choices: [{ message: { content: JSON.stringify({ handled: true, reply: 'AI reply' }) } }],
+    }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  });
+
+  for (const text of [
+    'Cho gặp nhân viên hỗ trợ nhé',
+    'Mình muốn khiếu nại đơn hàng bị lỗi, cho gặp nhân viên hỗ trợ nhé',
+    'Chuyển sang tư vấn viên giúp mình',
+    'Please connect me to a human agent',
+  ]) {
+    assert.deepEqual(await ai.askAI(text), { handled: false }, text);
+  }
+  assert.equal(fetchCalls, 0);
+
+  // HR/policy questions mentioning "nhân viên" must NOT falsely trigger handoff.
+  assert.equal(ai.requestsHumanAgent('Chính sách nghỉ phép của nhân viên là bao nhiêu ngày?'), false);
+  const policyRes = await ai.askAI('Chính sách nghỉ phép của nhân viên là bao nhiêu ngày?');
+  assert.equal(policyRes.handled, true);
+  assert.equal(fetchCalls, 1);
+});

@@ -301,7 +301,10 @@ Tokens and secrets are never written to the log.
 | `AI_TIMEOUT_MS` | `30000` | A slower AI answer is dropped and the message goes to an agent |
 | `AI_JSON_MODE` | `true` | Ask for a JSON answer (`response_format`); retried without it if the provider rejects it |
 | `AI_MAX_TOKENS` | `4096` | Longest answer the model may produce; `0` keeps the provider's default |
-| `ADMIN_API_KEY` | empty | Bearer key for `/documents`; empty disables both document routes (`503`) |
+| `AI_LIVE_LOOKUP` | `false` | Opt-in public weather/Wikipedia lookup; off by default so support/RAG queries are not intercepted |
+| `AI_HISTORY_MAX_TURNS` | `6` | Short-term in-memory conversation turns (`user`+`assistant`) kept per customer for follow-ups; `0` disables |
+| `AI_HISTORY_TTL_MINUTES` | `30` | Idle minutes before short-term AI conversation history expires |
+| `ADMIN_API_KEY` | empty | Bearer key for `/documents` and `/admin/documents`; empty disables document endpoints (`503`) |
 | `REQUEST_BODY_LIMIT` | `2mb` | Body limit for `/documents/upload` only |
 | `DOCUMENT_CHUNK_SIZE` | `1200` | Document chunk size |
 | `DOCUMENT_CHUNK_OVERLAP` | `150` | Overlap between chunks |
@@ -579,8 +582,9 @@ either, so text sent with a file arrives as a separate message right after the f
 | `POST` | `/webhook/telegram` | Telegram updates (webhook mode) |
 | `POST` | `/webhook/zalo` | Zalo events (`404` unless `ZALO_ENABLED=true`) |
 | `POST` | `/webhook/rocketchat` | Rocket.Chat Omnichannel events (needs `ROCKETCHAT_WEBHOOK_SECRET`) |
-| `POST` | `/documents/upload` | Upload a document for one customer |
-| `GET` | `/documents` | List a customer's documents |
+| `POST` | `/documents/upload` | Upload a document for one customer (or `scope=shared`) |
+| `GET` | `/documents` | List documents in a scope |
+| `GET` | `/admin/documents` | Built-in web UI to manage `scope=shared` company documents (sign in with `ADMIN_API_KEY`) |
 
 `GET /health` returns these fields, and none of them is a secret:
 
@@ -796,7 +800,7 @@ src/
   lib/                      httpClient, logger, debugDump
   media/                    Download, classify and convert media
   constants/                Configuration, messages, errors
-  knowledge/                ai.js, documents.js, liveLookup.js, rag/ (Cloud RAG), prompt.md
+  knowledge/                ai.js, conversationMemory.js, documents.js, liveLookup.js, rag/ (Cloud RAG), prompt.md
 scripts/
   rc-bootstrap.js           rc-setup: prepares a fresh Rocket.Chat
   rag-migrate.js            npm run rag:migrate (PostgreSQL/pgvector schema migrations)
