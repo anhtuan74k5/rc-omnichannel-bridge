@@ -2,6 +2,7 @@ const { createHash, randomUUID } = require('node:crypto');
 const path = require('node:path');
 const db = require('./db');
 const storage = require('./storage');
+const metrics = require('../../core/metrics');
 const { ENV } = require('../../constants/config');
 const { normalizeForIntent, tokenize } = require('../documents');
 const embeddings = require('./embeddings');
@@ -222,6 +223,7 @@ async function retrieve(owner, question, focused) {
   const page = focused && requestedPage ? requestedPage : null;
   const queryVector = page ? null : await embeddings.embed([query], { timeoutMs: embeddings.queryTimeoutMs })
     .then(([vector]) => vector).catch(() => {
+      metrics.inc('ragEmbedFallbacks');
       console.warn('[rag] Query embedding failed; using keywords.');
       return null;
     });

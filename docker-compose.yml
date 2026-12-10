@@ -150,6 +150,9 @@ services:
     image: docker.io/ollama/ollama:${OLLAMA_VERSION:-latest}
     profiles: ["rag-ollama"]
     restart: unless-stopped
+    environment:
+      # Keep the embedding model warm in RAM so the first customer after idle never stalls.
+      OLLAMA_KEEP_ALIVE: ${OLLAMA_KEEP_ALIVE:--1}
     volumes:
       - ollama_data:/root/.ollama
     healthcheck:

@@ -24,9 +24,14 @@ router.get('/health', (req, res) => {
     },
     facebookTokenConfigured: Boolean(ENV.facebookPageAccessToken),
     rocketChatWebhook: rcWebhook.status(),
+    ai: {
+      handled: m.aiHandled || 0,
+      handoff: m.aiHandoff || 0,
+      errors: m.aiErrors || 0,
+    },
     rag: {
       enabled: ragDb.enabled,
-      ...(ragDb.enabled ? { namespace: ragDb.namespace } : {}),
+      ...(ragDb.enabled ? { namespace: ragDb.namespace, embedFallbacks: m.ragEmbedFallbacks || 0 } : {}),
     },
     uptimeSeconds: Math.round((Date.now() - m.startedAt) / 1000),
   });

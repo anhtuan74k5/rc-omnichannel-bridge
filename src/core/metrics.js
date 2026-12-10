@@ -9,6 +9,10 @@ const state = {
   rateLimited429: 0,
   lastAgentPollAt: 0,
   lastTelegramPollAt: 0,
+  aiHandled: 0,
+  aiHandoff: 0,
+  aiErrors: 0,
+  ragEmbedFallbacks: 0,
   startedAt: Date.now(),
 };
 

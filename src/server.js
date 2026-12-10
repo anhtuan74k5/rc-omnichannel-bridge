@@ -9,6 +9,7 @@ const facebook = require('./platforms/facebook');
 const telegram = require('./platforms/telegram');
 const ai = require('./knowledge/ai');
 const ragDb = require('./knowledge/rag/db');
+const ragEmbeddings = require('./knowledge/rag/embeddings');
 const ragWorker = require('./knowledge/rag/worker');
 const { statusMessage } = require('./knowledge/rag/answers');
 const { ENV } = require('./constants/config');
@@ -93,9 +94,17 @@ async function start() {
       }
     }
     console.log(`[startup] Rocket.Chat webhook: ${rcWebhook.isEnabled() ? `http://localhost:${PORT}/webhook/rocketchat` : 'disabled (ROCKETCHAT_WEBHOOK_SECRET not set)'}`);
+    if (ENV.adminApiKey) {
+      console.log(`[startup] Admin documents UI: http://localhost:${PORT}/admin/documents`);
+    }
     // Informational only: failures are logged, never fatal.
     facebook.checkToken().catch(() => {});
     telegram.checkToken().catch(() => {});
+    if (ragDb.enabled) {
+      ragEmbeddings.embed(['warmup'])
+        .then(() => console.log('[startup] RAG embedding model warmed up.'))
+        .catch(() => console.warn('[startup] RAG embedding warm-up skipped; will load on first query.'));
+    }
   });
 
   // Let queued Facebook work finish before exiting so acknowledged messages
