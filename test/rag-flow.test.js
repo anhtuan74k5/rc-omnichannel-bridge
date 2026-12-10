@@ -329,6 +329,9 @@ test('GET /admin/documents serves CSP-protected HTML and GET /health exposes AI/
   assert.match(html, /\/documents\/query/);
   assert.match(html, /replaces=/);
   assert.doesNotMatch(html, /fake-ai-key|unit-admin-key/);
+  const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(html);
+  assert.ok(scriptMatch, 'admin UI must include inline script');
+  assert.doesNotThrow(() => new Function(scriptMatch[1]), 'served admin UI inline script must be valid JS');
 
   const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
   assert.equal(healthRes.status, 200);

@@ -310,7 +310,7 @@ const ADMIN_HTML = `<!doctype html>
         if (data.ai.error) {
           aiPreview.textContent = 'AI lỗi: ' + data.ai.error;
         } else if (data.ai.handled && data.ai.reply) {
-          aiPreview.textContent = '🤖 Trả lời AI:\n' + data.ai.reply;
+          aiPreview.textContent = '🤖 Trả lời AI:\\n' + data.ai.reply;
         } else {
           aiPreview.textContent = '⚠️ AI quyết định chuyển nhân viên hỗ trợ (handled: false).';
         }
@@ -343,7 +343,11 @@ const ADMIN_HTML = `<!doctype html>
       sessionStorage.setItem(STORAGE_KEY, key);
       apiKeyInput.value = '';
       setMsg(authMsg, 'Đang kiểm tra...', '');
-      await loadDocs();
+      try {
+        await loadDocs();
+      } catch (err) {
+        setMsg(authMsg, 'Không thể kết nối tới bridge: ' + (err && err.message ? err.message : 'lỗi mạng'), 'err');
+      }
     };
     apiKeyInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') document.getElementById('loginBtn').click(); });
     document.getElementById('refreshBtn').onclick = () => loadDocs();
