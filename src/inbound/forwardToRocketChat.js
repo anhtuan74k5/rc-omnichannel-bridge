@@ -15,7 +15,7 @@ const metrics = require('../core/metrics');
 const inbound = require('../core/inboundRetries');
 const { rateLimiter } = require('../runtime');
 const { ensureRocketChatRoom } = require('./rocketchatRoom');
-const { sendReplyToPlatform } = require('../outbound/sendReply');
+const { sendReplyToPlatform, startTypingIndicator } = require('../outbound/sendReply');
 
 const AI_HANDOFF_MESSAGE = ENV.aiHandoffMessage || MESSAGES.ai.handoffDefault;
 
@@ -112,6 +112,17 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     }
   }
 
+  // `/clear` (or `/reset`) clears short-term AI conversation history for this customer.
+  if (ai.isEnabled() && /^\/(?:clear|reset)(?:@\w+)?$/i.test(String(text).trim())) {
+    conversationMemory.clear(platform, platformUserId);
+    try {
+      await sendReplyToPlatform(platform, platformUserId, MESSAGES.ai.cleared);
+    } catch (err) {
+      console.error(`[${platform}] Failed to confirm conversation reset:`, err.message);
+    }
+    return;
+  }
+
   // `/bot` hands the conversation back to the AI.
   if (ai.isEnabled() && /^\/bot$/i.test(String(text).trim())) {
     if (known) mapping.update(known, { aiHandoffAt: 0, agentActiveAt: 0 });
@@ -140,6 +151,8 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     const current = mapping.findByPlatformUser(platform, platformUserId);
     const decided = { aiPaused: aiEnabled && isAiPaused(current), aiReply: null, aiDeclined: false };
     if (!aiEnabled || decided.aiPaused) return decided;
+    const isStaticCmd = /^\/(?:start|help)(?:@\w+)?$/i.test(String(text).trim());
+    const stopTyping = isStaticCmd ? () => {} : startTypingIndicator(platform, platformUserId);
     try {
       const decision = await ai.askAI(text, {
         platform,
@@ -151,13 +164,18 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
       });
       if (decision.handled && decision.reply) {
         decided.aiReply = decision.reply;
+        if (!isStaticCmd) metrics.inc('aiHandled');
         console.log(`[ai] AI auto-replied to ${platform}:${platformUserId}.`);
       } else {
         decided.aiDeclined = true;
+        metrics.inc('aiHandoff');
         console.log(`[ai] AI cannot handle, handing off to agent for ${platform}:${platformUserId}.`);
       }
     } catch (err) {
+      metrics.inc('aiErrors');
       console.error('[ai] AI call failed, falling back to agent:', err.message);
+    } finally {
+      stopTyping();
     }
     timer.mark('ai');
     return decided;

@@ -15,4 +15,23 @@ async function sendReplyToPlatform(platform, platformUserId, text) {
   }
 }
 
-module.exports = { sendReplyToPlatform };
+/**
+ * Start a best-effort "typing..." indicator on supported platforms while the
+ * AI prepares a reply. Returns a stop() function that must be called in finally.
+ */
+function startTypingIndicator(platform, platformUserId) {
+  if (platform !== 'telegram' || !platformUserId) return () => {};
+  let stopped = false;
+  const ping = () => {
+    if (!stopped) telegram.sendChatAction(platformUserId, 'typing').catch(() => {});
+  };
+  ping();
+  const timer = setInterval(ping, 4000);
+  timer.unref();
+  return () => {
+    stopped = true;
+    clearInterval(timer);
+  };
+}
+
+module.exports = { sendReplyToPlatform, startTypingIndicator };

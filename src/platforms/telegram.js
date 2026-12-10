@@ -513,6 +513,24 @@ async function sendMedia(chatId, descriptor, caption, options) {
   return sender(chatId, descriptor, caption, options);
 }
 
+/** Best-effort chat action (e.g. 'typing') while AI is preparing a reply. Never throws. */
+async function sendChatAction(chatId, action = 'typing') {
+  if (!ENV.telegramBotToken || !chatId) return;
+  try {
+    await fetchWithTimeout(
+      `${API.telegram.baseUrl}/bot${ENV.telegramBotToken}/sendChatAction`,
+      {
+        method: 'POST',
+        headers: { [HEADERS.contentType]: 'application/json; charset=utf-8' },
+        body: JSON.stringify({ chat_id: chatId, action }),
+      },
+      { retries: 0, timeoutMs: 4000 }
+    );
+  } catch {
+    // Purely cosmetic UX hint; ignore network errors.
+  }
+}
+
 async function setWebhook(webhookUrl = ENV.telegramWebhookUrl) {
   if (!ENV.telegramBotToken) throw new Error(ERRORS.telegram.tokenMissing);
   if (!webhookUrl) throw new Error('TELEGRAM_WEBHOOK_URL is required');
@@ -565,6 +583,7 @@ module.exports = {
   pollUpdates,
   sendAnimation,
   sendAudio,
+  sendChatAction,
   sendDocument,
   sendMessage,
   sendMedia,

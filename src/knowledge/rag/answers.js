@@ -50,6 +50,12 @@ function formatDocumentList(documents, focusedId = null) {
 }
 
 const FOLLOW_UP_HINT = /\b(?:con|vay|the|thi sao|no|cai do|loai do|san pham do|chinh sach do|muc do|o tren|nhu vay|nhu the|tuong tu|them|khac|chi tiet hon|cu the hon|bao lau|bao nhieu|khi nao|o dau|what about|how about|how much|how long|and what|it|that|those|they|more details)\b/;
+const PURE_CHITCHAT = /^(?:(?:xin\s+)?chao|hello|hi|hey|alo|good\s+(?:morning|afternoon|evening)|cam\s+on|thank(?:s|\s+you)|tks|ty|ok(?:e|ie|ay)?|da|vang|duoc\s+roi|tam\s+biet|bye|goodbye)(?:\s+(?:shop|ban|ad|admin|bot|em|anh|chi|nha|nhe|a|oi|nhieu|rat\s+nhieu)){0,3}$/;
+
+function isChitchatWithoutDocIntent(question) {
+  const normalized = normalizeForIntent(question);
+  return Boolean(normalized) && normalized.length <= 40 && PURE_CHITCHAT.test(normalized);
+}
 
 function sanitizeHistory(history) {
   if (!Array.isArray(history)) return [];
@@ -95,9 +101,15 @@ async function prepare(question, context) {
   const history = sanitizeHistory(context.history);
   const summary = /\b(tom tat|summari[sz]e|summary|noi dung chinh)\b/.test(normalizeForIntent(question));
   const retrievalQuery = buildRetrievalQuery(question, history);
-  const excerpts = focused && summary
-    ? await store.summarize(owner, focused)
-    : await store.retrieve(owner, retrievalQuery, focused);
+  const skipRetrieval = !focused && isChitchatWithoutDocIntent(question);
+  let excerpts;
+  if (skipRetrieval) {
+    excerpts = [];
+  } else if (focused && summary) {
+    excerpts = await store.summarize(owner, focused);
+  } else {
+    excerpts = await store.retrieve(owner, retrievalQuery, focused);
+  }
   const messages = [{ role: 'system', content: PROMPT }];
   if (context.runtimeContext) {
     messages.push({ role: 'system', content: context.runtimeContext });
@@ -139,4 +151,4 @@ function render(decision, prepared) {
   return { handled: true, reply: `${reply}\n\n${sources.map((source) => `• ${source}`).join('\n')}` };
 }
 
-module.exports = { buildRetrievalQuery, formatDocumentList, prepare, render, statusMessage };
+module.exports = { buildRetrievalQuery, formatDocumentList, isChitchatWithoutDocIntent, prepare, render, statusMessage };

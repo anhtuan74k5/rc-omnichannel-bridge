@@ -76,6 +76,13 @@ function sanitizeHistory(history) {
     .map((turn) => ({ role: turn.role, content: turn.content.trim() }));
 }
 
+const HUMAN_HANDOFF_REQUEST = /\b(?:(?:can|muon|cho|xin)\s+)?(?:gap|chuyen|ket noi|noi chuyen|lien he)\s+(?:voi\s+|sang\s+|cho\s+|den\s+|toi\s+)?(?:nhan vien|tu van vien|ho tro vien|tong dai vien|nguoi that|cskh|support|agent|human)\b|\b(?:talk|speak|connect|transfer)\s+(?:me\s+)?(?:to|with)\s+(?:a\s+)?(?:human|real person|live agent|support agent|agent|representative|staff)\b/;
+
+function requestsHumanAgent(customerMessage) {
+  const normalized = documents.normalizeForIntent(customerMessage);
+  return Boolean(normalized) && HUMAN_HANDOFF_REQUEST.test(normalized);
+}
+
 function getStaticReply(customerMessage) {
   const text = String(customerMessage || '').trim().toLowerCase();
   if (/^\/start(?:@\w+)?$/.test(text)) {
@@ -136,6 +143,11 @@ async function askAI(customerMessage, context = {}) {
   const staticReply = getStaticReply(customerMessage);
   if (staticReply) {
     return { handled: true, reply: staticReply };
+  }
+
+  if (requestsHumanAgent(customerMessage)) {
+    console.log('[ai] Customer explicitly requested a human agent; handing off.');
+    return { handled: false };
   }
 
   if (!AI_ENABLED) {
@@ -248,4 +260,5 @@ async function askAI(customerMessage, context = {}) {
 module.exports = {
   askAI,
   isEnabled: () => AI_ENABLED,
+  requestsHumanAgent,
 };

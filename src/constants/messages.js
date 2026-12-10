@@ -42,15 +42,17 @@ const MESSAGES = {
     weatherCode: (code) => `weather code ${code}`,
   },
   ai: {
-    handoffDefault: "I don't have enough information to answer accurately. I've forwarded your message to a support agent. Please wait a moment.",
+    handoffDefault: 'Mình chưa có đủ thông tin để trả lời chính xác câu hỏi này. Mình đã chuyển tin nhắn của bạn cho nhân viên hỗ trợ, bạn vui lòng đợi trong giây lát nhé.',
     start: 'Xin chào! Mình là trợ lý AI hỗ trợ khách hàng. Bạn có thể hỏi về chính sách/dịch vụ, gửi tài liệu (PDF, DOCX, TXT...) để mình đọc giúp, hoặc nhắn để kết nối với nhân viên hỗ trợ khi cần.',
     help: [
       'Bạn có thể nhắn câu hỏi trực tiếp hoặc dùng các lệnh sau:',
       '- Gửi file PDF, DOCX, TXT, MD, CSV, TSV, JSON để hỏi đáp và tóm tắt nội dung',
       '- /files (hoặc /docs) — xem danh sách tài liệu đã gửi và file đang chọn',
+      '- /clear — xóa ngữ cảnh hội thoại hiện tại để hỏi chủ đề mới',
       '- /bot — bật lại trợ lý AI sau khi trao đổi với nhân viên',
       '- Nhắn "gặp nhân viên" bất cứ lúc nào để chuyển sang hỗ trợ viên',
     ].join('\n'),
+    cleared: 'Đã xóa ngữ cảnh hội thoại trước đó. Bạn có thể bắt đầu câu hỏi mới nhé.',
     systemPrompt: `You are an AI customer-support assistant for a business.
 Your job is to resolve common customer questions, collect useful context, and
 route to a human only when automation is not appropriate.
@@ -126,17 +128,17 @@ or
       `Đã nhận tài liệu "${filename}". Bạn có thể đặt câu hỏi về nội dung tài liệu này.`,
     documentReceived: (filename) => `Đã nhận tài liệu "${filename}".`,
     documentUploadFailed: 'Không thể lưu tài liệu để AI đọc lúc này. File vẫn đã được gửi tới nhân viên hỗ trợ.',
-    unsupportedMessage: 'I cannot pass on this kind of content yet. A support agent can see a notice about it in the system.',
-    mediaDeliveryFailed: 'Sorry, I could not deliver one of the support files right now. Please try again later.',
-    mediaTooLarge: 'This file is too large. Please send a smaller file.',
-    mediaUploadFailed: 'Sorry, I could not upload this media right now. Please try again later.',
+    unsupportedMessage: 'Hiện tại mình chưa hỗ trợ xử lý trực tiếp loại nội dung này. Nhân viên hỗ trợ đã nhận được thông báo trong hệ thống.',
+    mediaDeliveryFailed: 'Xin lỗi, mình chưa thể gửi lại một tệp hỗ trợ lúc này. Bạn vui lòng thử lại sau nhé.',
+    mediaTooLarge: 'Tệp này quá lớn (file too large). Bạn vui lòng gửi tệp dung lượng nhỏ hơn nhé.',
+    mediaUploadFailed: 'Xin lỗi, mình chưa thể tải tệp này lên lúc này. Bạn vui lòng thử lại sau nhé.',
     mediaUploadStatus: (type, filename, reason) =>
       `[Telegram ${type}] Failed to upload "${filename}" to Rocket.Chat: ${reason}`,
   },
   zalo: {
-    mediaTooLarge: 'This file is too large. Please send a file up to 25 MB.',
-    mediaUploadFailed: 'Sorry, I could not upload this file right now. Please try again later.',
-    mediaDeliveryFailed: 'Sorry, I could not deliver one of the support files right now. Please try again later.',
+    mediaTooLarge: 'Tệp này quá lớn. Bạn vui lòng gửi tệp tối đa 25 MB nhé.',
+    mediaUploadFailed: 'Xin lỗi, mình chưa thể tải tệp này lên lúc này. Bạn vui lòng thử lại sau nhé.',
+    mediaDeliveryFailed: 'Xin lỗi, mình chưa thể gửi lại một tệp hỗ trợ lúc này. Bạn vui lòng thử lại sau nhé.',
     mediaUploadStatus: (type, filename, reason) =>
       `[Zalo ${type}] Failed to upload "${filename}" to Rocket.Chat: ${reason}`,
     locationRoomMessage: (url) => `📍 [Zalo] Khách chia sẻ vị trí: ${url}`,
@@ -144,9 +146,9 @@ or
     unsupportedRoomMessage: (type) => `[Zalo ${type}] Khách gửi nội dung bridge chưa chuyển được.`,
   },
   facebook: {
-    mediaTooLarge: 'This file is too large. Please send a file up to 25 MB.',
-    mediaUploadFailed: 'Sorry, I could not upload this file right now. Please try again later.',
-    mediaDeliveryFailed: 'Sorry, I could not deliver one of the support files right now. Please try again later.',
+    mediaTooLarge: 'Tệp này quá lớn. Bạn vui lòng gửi tệp tối đa 25 MB nhé.',
+    mediaUploadFailed: 'Xin lỗi, mình chưa thể tải tệp này lên lúc này. Bạn vui lòng thử lại sau nhé.',
+    mediaDeliveryFailed: 'Xin lỗi, mình chưa thể gửi lại một tệp hỗ trợ lúc này. Bạn vui lòng thử lại sau nhé.',
     mediaUploadStatus: (type, filename, reason) =>
       `[Facebook ${type}] Failed to upload "${filename}" to Rocket.Chat: ${reason}`,
     unsupportedRoomMessage: (type) =>
@@ -167,9 +169,9 @@ or
       `${title}: ${incumbent}${incumbentSince ? `, in office since ${incumbentSince}` : ''}. Source: Wikipedia (${source}).`,
   },
   routing: {
-    rateLimited: "You are sending messages too quickly. Please slow down; some messages were skipped.",
+    rateLimited: 'Bạn đang gửi tin nhắn hơi nhanh. Vui lòng chậm lại một chút để hệ thống xử lý đầy đủ nhé.',
     delayed: 'Hệ thống hỗ trợ đang tạm gián đoạn. Tin nhắn của bạn sẽ được chuyển đến nhân viên khi hệ thống hoạt động trở lại.',
-    failed: "I received your message, but the support system is currently unavailable. Please try again in a few minutes.",
+    failed: 'Mình đã nhận tin nhắn nhưng hệ thống hỗ trợ đang tạm bận. Bạn vui lòng thử lại sau ít phút nhé.',
   },
 };
 
