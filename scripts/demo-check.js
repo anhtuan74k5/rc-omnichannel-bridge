@@ -467,6 +467,7 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
   results.push(evaluateAgents(livechat && livechat.ok && livechat.body ? livechat.body.config : null));
 
   results.push(await checkAi(fetchImpl, env));
+  results.push(await checkRag(fetchImpl, env, containers));
 
   if (platform === 'win32') {
     const query = (setting) => exec('powercfg', ['/query', 'SCHEME_CURRENT', 'SUB_SLEEP', setting])
@@ -483,6 +484,67 @@ function redact(text, env) {
   return Object.entries(env)
     .filter(([key, value]) => /TOKEN|SECRET|KEY|PASSWORD|HASH/i.test(key) && String(value).length >= 6)
     .reduce((out, [, value]) => out.split(value).join('***'), String(text));
+}
+
+function evaluateRag(env, { containers = [], modelsResponse = null } = {}) {
+  const name = 'Cloud RAG';
+  if (env.RAG_ENABLED !== 'true') return ok(name, 'đang tắt (RAG_ENABLED=false)');
+  const required = [
+    'RAG_DATABASE_URL',
+    'RAG_SUPABASE_URL',
+    'RAG_SUPABASE_SECRET_KEY',
+    'RAG_EMBEDDING_BASE_URL',
+    'RAG_EMBEDDING_MODEL',
+  ];
+  const missing = required.filter((key) => !String(env[key] || '').trim());
+  if (missing.length) {
+    return fail(name, `thiếu biến: ${missing.join(', ')}`, 'Điền đủ biến RAG_* trong .env (xem docs/rag.md).');
+  }
+  const { isAllowedUrl } = require('../src/knowledge/rag/embeddings');
+  const baseUrl = trimUrl(env.RAG_EMBEDDING_BASE_URL);
+  const model = String(env.RAG_EMBEDDING_MODEL).trim();
+  const allowInsecureHttp = env.RAG_EMBEDDING_ALLOW_HTTP === 'true';
+  try {
+    if (!isAllowedUrl(baseUrl, { allowInsecureHttp })) {
+      return fail(name, `RAG_EMBEDDING_BASE_URL không hợp lệ (${baseUrl})`,
+        'Dùng HTTPS cho dịch vụ ngoài, hoặc dùng ollama/localhost, hoặc bật RAG_EMBEDDING_ALLOW_HTTP=true.');
+    }
+  } catch {
+    return fail(name, 'RAG_EMBEDDING_BASE_URL không phải URL hợp lệ', 'Kiểm tra lại URL embedding trong .env.');
+  }
+  const host = new URL(baseUrl).hostname.toLowerCase();
+  if (host === 'ollama') {
+    const running = containers.find((c) => c.state === 'running' && imageName(c.image) === 'ollama');
+    if (!running) {
+      return fail(name, `embedding trỏ http://ollama nhưng container ollama không chạy`,
+        'Chạy `docker compose --profile rag-ollama up -d` để bật Ollama và kéo model.');
+    }
+    return ok(name, `namespace=${env.RAG_NAMESPACE || 'default'}, model=${model}, container ${running.name} đang chạy`);
+  }
+  if (!modelsResponse) {
+    return warn(name, `không gọi được ${baseUrl}/models`, 'Kiểm tra dịch vụ embedding đã bật chưa.');
+  }
+  if (modelsResponse.status === 401 || modelsResponse.status === 403) {
+    return fail(name, 'RAG_EMBEDDING_API_KEY bị từ chối', 'Kiểm tra lại RAG_EMBEDDING_API_KEY trong .env.');
+  }
+  const list = Array.isArray(modelsResponse.body && modelsResponse.body.data)
+    ? modelsResponse.body.data.map((m) => String(m && m.id || ''))
+    : [];
+  if (list.length > 0 && !list.some((id) => id === model || id.startsWith(`${model}:`))) {
+    return warn(name, `dịch vụ embedding không liệt kê model "${model}"`, `Kéo/chọn đúng model "${model}" (VD: ollama pull ${model}).`);
+  }
+  return ok(name, `namespace=${env.RAG_NAMESPACE || 'default'}, model=${model}`);
+}
+
+async function checkRag(fetchImpl, env, containers) {
+  if (env.RAG_ENABLED !== 'true') return evaluateRag(env);
+  const baseUrl = trimUrl(env.RAG_EMBEDDING_BASE_URL);
+  let host = '';
+  try { host = new URL(baseUrl).hostname.toLowerCase(); } catch { /* handled in evaluateRag */ }
+  if (!baseUrl || host === 'ollama') return evaluateRag(env, { containers });
+  const headers = env.RAG_EMBEDDING_API_KEY ? { Authorization: `Bearer ${env.RAG_EMBEDDING_API_KEY}` } : {};
+  const modelsResponse = await getJson(fetchImpl, `${baseUrl}/models`, headers).catch(() => null);
+  return evaluateRag(env, { containers, modelsResponse });
 }
 
 function formatReport(results, env = {}) {
@@ -522,6 +584,7 @@ module.exports = {
   evaluateContainers,
   evaluateFacebook,
   evaluateHealth,
+  evaluateRag,
   evaluateRcWebhook,
   evaluateSleep,
   evaluateTelegramMode,

@@ -1,5 +1,6 @@
 const express = require('express');
 const mapping = require('../core/mapping');
+const ragDb = require('../knowledge/rag/db');
 const { ENV } = require('../constants/config');
 const metrics = require('../core/metrics');
 const { rateLimiter, facebookQueue, rcWebhook } = require('../runtime');
@@ -23,6 +24,10 @@ router.get('/health', (req, res) => {
     },
     facebookTokenConfigured: Boolean(ENV.facebookPageAccessToken),
     rocketChatWebhook: rcWebhook.status(),
+    rag: {
+      enabled: ragDb.enabled,
+      ...(ragDb.enabled ? { namespace: ragDb.namespace } : {}),
+    },
     uptimeSeconds: Math.round((Date.now() - m.startedAt) / 1000),
   });
 });
