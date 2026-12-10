@@ -1,11 +1,13 @@
+const dns = require('node:dns');
 const { Pool } = require('pg');
 
 const enabled = process.env.RAG_ENABLED === 'true';
 const databaseUrl = process.env.RAG_DATABASE_URL;
 const namespace = process.env.RAG_NAMESPACE || 'default';
+if (enabled) dns.setDefaultResultOrder('ipv4first');
 const pool = enabled && databaseUrl ? new Pool({
   connectionString: databaseUrl,
-  connectionTimeoutMillis: 5000,
+  connectionTimeoutMillis: 10000,
   statement_timeout: 10000,
   max: 5,
 }) : null;

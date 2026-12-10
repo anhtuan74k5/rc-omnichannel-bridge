@@ -60,18 +60,19 @@ async function start() {
 
   const stopRagWorker = ragDb.enabled
     ? ragWorker.start((chatId, status, filename) => telegram.sendMessage(chatId, statusMessage(status, filename)))
-    : () => {};
+    : async () => true;
 
   // Messages saved before the last stop go first, ahead of new webhooks.
   resumePendingInbound();
 
   // Start the polling loop.
-  setInterval(pollAgentMessages, POLL_INTERVAL_MS);
+  const agentPollTimer = setInterval(pollAgentMessages, POLL_INTERVAL_MS);
   console.log(`[startup] Polling loop started (every ${POLL_INTERVAL_MS / 1000}s).`);
   console.log(`[startup] AI bot: ${ai.isEnabled() ? 'ENABLED' : 'disabled'}`);
 
+  let telegramPollTimer = null;
   if (TELEGRAM_POLLING_ENABLED) {
-    setInterval(pollTelegramUpdates, TELEGRAM_POLL_INTERVAL_MS);
+    telegramPollTimer = setInterval(pollTelegramUpdates, TELEGRAM_POLL_INTERVAL_MS);
     console.log(`[startup] Telegram polling enabled (every ${TELEGRAM_POLL_INTERVAL_MS / 1000}s).`);
   } else if (!ENV.telegramWebhookSecret) {
     console.warn('[startup] TELEGRAM_WEBHOOK_SECRET is not set while Telegram polling is disabled; webhook requests are unauthenticated.');
@@ -103,11 +104,18 @@ async function start() {
   const shutdown = async (signal) => {
     if (shuttingDown) return;
     shuttingDown = true;
-    stopRagWorker();
+    clearInterval(agentPollTimer);
+    if (telegramPollTimer) clearInterval(telegramPollTimer);
     console.log(`[shutdown] ${signal} received; draining ${facebookQueue.size()} queued task(s).`);
     server.close();
-    const drained = (await Promise.all([facebookQueue.idle(10000), agentDeliveryQueue.idle(10000)])).every(Boolean);
+    const drained = (await Promise.all([
+      facebookQueue.idle(10000),
+      agentDeliveryQueue.idle(10000),
+      stopRagWorker(10000),
+    ])).every(Boolean);
     if (!drained) console.warn('[shutdown] Timed out; waiting messages are saved and resume on the next start.');
+    await ragDb.close()?.catch(() => {});
+    mapping.close();
     process.exit(0);
   };
   process.once('SIGINT', () => shutdown('SIGINT'));

@@ -1,15 +1,18 @@
 require('dotenv').config();
 
+const dns = require('node:dns');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { Client } = require('pg');
 
+dns.setDefaultResultOrder('ipv4first');
+
 async function migrate(connectionString) {
   if (!connectionString) throw new Error('Set RAG_MIGRATION_DATABASE_URL.');
   const directory = path.join(__dirname, '../src/knowledge/rag/migrations');
   const files = (await fs.readdir(directory)).filter((file) => /^\d+_[a-z0-9_]+\.sql$/.test(file)).sort();
-  const client = new Client({ connectionString, connectionTimeoutMillis: 5000, statement_timeout: 60000 });
+  const client = new Client({ connectionString, connectionTimeoutMillis: 15000, statement_timeout: 60000 });
   try {
     await client.connect();
     await client.query('SELECT pg_advisory_lock(7441, 2)');

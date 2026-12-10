@@ -160,9 +160,15 @@ function getActiveEntries() {
   return entries.filter((e) => e.active && e.roomId && e.visitorToken);
 }
 
+function close() {
+  if (store && typeof store.close === 'function') store.close();
+  store = null;
+}
+
 module.exports = {
   load,
   save,
+  close,
   findByPlatformUser,
   findByVisitorToken,
   findByRoomId,

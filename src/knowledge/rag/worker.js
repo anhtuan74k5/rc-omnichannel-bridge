@@ -21,19 +21,25 @@ async function assertReady() {
 
 function extract(filename, buffer) {
   return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      fn(value);
+    };
     const worker = new Worker(path.join(__dirname, 'extract.js'), {
       workerData: { filename, buffer },
       resourceLimits: { maxOldGenerationSizeMb: 256 },
     });
     const deadline = setTimeout(() => {
       void worker.terminate();
-      reject(new PermanentFailure('extraction_timeout'));
+      finish(reject, new PermanentFailure('extraction_timeout'));
     }, 45000);
-    worker.once('message', resolve);
-    worker.once('error', reject);
+    worker.once('message', (chunks) => finish(resolve, chunks));
+    worker.once('error', (err) => finish(reject, err));
     worker.once('exit', (code) => {
-      clearTimeout(deadline);
-      if (code !== 0) reject(new PermanentFailure('extraction_failed'));
+      if (code !== 0) finish(reject, new PermanentFailure('extraction_failed'));
     });
   });
 }
@@ -145,9 +151,10 @@ async function processNext(notify = async () => {}) {
 }
 
 function start(notify) {
-  let current;
+  let current = null;
+  let stopped = false;
   const poll = () => {
-    if (current) return;
+    if (stopped || current) return;
     current = processNext(notify)
       .catch(() => console.error('[rag] Worker could not access its queue.'))
       .finally(() => { current = null; });
@@ -155,7 +162,18 @@ function start(notify) {
   const timer = setInterval(poll, 2000);
   timer.unref();
   poll();
-  return () => clearInterval(timer);
+  return async (timeoutMs = 10000) => {
+    stopped = true;
+    clearInterval(timer);
+    if (!current) return true;
+    let timerId;
+    const finished = await Promise.race([
+      current.then(() => true, () => true),
+      new Promise((resolve) => { timerId = setTimeout(() => resolve(false), timeoutMs); timerId.unref(); }),
+    ]);
+    clearTimeout(timerId);
+    return finished;
+  };
 }
 
 module.exports = { assertReady, processNext, start };
