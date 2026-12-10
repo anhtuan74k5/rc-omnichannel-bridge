@@ -7,6 +7,7 @@ const path = require('node:path');
 const mappingFile = path.join(os.tmpdir(), `rag-flow-mapping-${process.pid}.json`);
 Object.assign(process.env, {
   MAPPING_FILE: mappingFile,
+  ADMIN_API_KEY: 'unit-admin-key',
   AI_ENABLED: 'true',
   AI_API_KEY: 'fake-ai-key',
   RAG_ENABLED: 'true',
@@ -21,6 +22,7 @@ Object.assign(process.env, {
 
 const mapping = require('../src/core/mapping');
 const rocketchat = require('../src/rocketchat/rocketchat');
+const facebook = require('../src/platforms/facebook');
 const telegram = require('../src/platforms/telegram');
 const ai = require('../src/knowledge/ai');
 const conversationMemory = require('../src/knowledge/conversationMemory');
@@ -32,6 +34,7 @@ const inbound = require('../src/core/inboundRetries');
 const { forwardToRocketChat } = require('../src/inbound/forwardToRocketChat');
 const { handleTelegramDocument } = require('../src/inbound/telegram');
 const { deliverAgentMessages } = require('../src/outbound/deliverAgentMessages');
+const { startTypingIndicator } = require('../src/outbound/sendReply');
 
 test.before(() => mapping.load());
 test.after(() => {
@@ -323,7 +326,9 @@ test('GET /admin/documents serves CSP-protected HTML and GET /health exposes AI/
   assert.match(uiRes.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
   const html = await uiRes.text();
   assert.match(html, /Kho Tài Liệu Doanh Nghiệp/u);
-  assert.doesNotMatch(html, /fake-ai-key/);
+  assert.match(html, /\/documents\/query/);
+  assert.match(html, /replaces=/);
+  assert.doesNotMatch(html, /fake-ai-key|unit-admin-key/);
 
   const healthRes = await fetch(`http://127.0.0.1:${port}/health`);
   assert.equal(healthRes.status, 200);
@@ -332,6 +337,41 @@ test('GET /admin/documents serves CSP-protected HTML and GET /health exposes AI/
   assert.equal(typeof health.ai.handled, 'number');
   assert.equal(typeof health.ai.handoff, 'number');
   assert.equal(typeof health.ai.errors, 'number');
+
+  // POST /documents/query enforces Bearer auth, validates input, and runs shared-only retrieval + optional AI preview.
+  const unauthRes = await fetch(`http://127.0.0.1:${port}/documents/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ question: 'Bảo hành bao lâu?' }),
+  });
+  assert.equal(unauthRes.status, 401);
+
+  const badRes = await fetch(`http://127.0.0.1:${port}/documents/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer unit-admin-key' },
+    body: JSON.stringify({ question: '   ' }),
+  });
+  assert.equal(badRes.status, 400);
+
+  const retrieveOwners = [];
+  t.mock.method(ragStore, 'currentDocument', async () => undefined);
+  t.mock.method(ragStore, 'retrieve', async (owner) => {
+    retrieveOwners.push(owner);
+    return [{ filename: 'policy.pdf', page: 1, text: 'Bảo hành 24 tháng.' }];
+  });
+  t.mock.method(ai, 'askAI', async () => ({ handled: true, reply: 'Bảo hành 24 tháng.\n\n• policy.pdf, p. 1' }));
+
+  const okRes = await fetch(`http://127.0.0.1:${port}/documents/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer unit-admin-key' },
+    body: JSON.stringify({ question: 'Bảo hành bao lâu?', askAi: true }),
+  });
+  assert.equal(okRes.status, 200);
+  const okBody = await okRes.json();
+  assert.equal(okBody.success, true);
+  assert.deepEqual(retrieveOwners, [null]);
+  assert.equal(okBody.excerpts.length, 1);
+  assert.equal(okBody.ai.handled, true);
 });
 
 test('askAI: explicit human-agent request hands off immediately without calling LLM', async (t) => {
@@ -349,13 +389,90 @@ test('askAI: explicit human-agent request hands off immediately without calling 
     'Chuyển sang tư vấn viên giúp mình',
     'Please connect me to a human agent',
   ]) {
-    assert.deepEqual(await ai.askAI(text), { handled: false }, text);
+    assert.deepEqual(await ai.askAI(text), { handled: false, reason: 'human_requested' }, text);
   }
   assert.equal(fetchCalls, 0);
+
+  // Explicit human request through forwardToRocketChat sends the direct handoffRequested copy (not "chưa đủ thông tin").
+  const sent = [];
+  const entry = mapping.getOrCreate('telegram', '705');
+  mapping.update(entry, { visitorToken: 'visitor_705', roomId: 'room-705', agentActiveAt: 0, aiHandoffAt: 0 });
+  t.mock.method(telegram, 'sendMessage', async (chatId, text) => sent.push({ chatId, text }));
+  t.mock.method(telegram, 'sendChatAction', async () => {});
+  t.mock.method(rocketchat, 'getOrCreateVisitor', async () => 'visitor_705');
+  t.mock.method(rocketchat, 'getOrCreateRoom', async () => 'room-705');
+  t.mock.method(rocketchat, 'sendMessageToRocketChat', async () => ({ success: true, roomId: 'room-705' }));
+  await forwardToRocketChat('telegram', '705', 'TG 705', 'Cho gặp nhân viên hỗ trợ nhé', { privateChat: true });
+  assert.equal(sent.length, 1);
+  assert.doesNotMatch(sent[0].text, /chưa có đủ thông tin/u);
+  assert.match(sent[0].text, /chuyển cuộc trò chuyện.*nhân viên hỗ trợ/u);
+
+  // /bot@mybot also resumes AI cleanly.
+  await forwardToRocketChat('telegram', '705', 'TG 705', '/bot@demo_bot', { privateChat: true });
+  assert.equal(entry.aiHandoffAt, 0);
 
   // HR/policy questions mentioning "nhân viên" must NOT falsely trigger handoff.
   assert.equal(ai.requestsHumanAgent('Chính sách nghỉ phép của nhân viên là bao nhiêu ngày?'), false);
   const policyRes = await ai.askAI('Chính sách nghỉ phép của nhân viên là bao nhiêu ngày?');
   assert.equal(policyRes.handled, true);
   assert.equal(fetchCalls, 1);
+});
+
+test('/delete in Telegram private chat removes only the user own document and guards ambiguous names', async (t) => {
+  const sent = [];
+  const removedIds = [];
+  let aiCalls = 0;
+
+  t.mock.method(telegram, 'sendMessage', async (chatId, text) => sent.push({ chatId, text }));
+  t.mock.method(ai, 'askAI', async () => { aiCalls += 1; return { handled: false }; });
+  t.mock.method(ragStore, 'list', async (owner) => {
+    assert.equal(owner, 'telegram:123456:703');
+    return [
+      { id: '11111111-1111-1111-1111-111111111111', filename: 'guide-a.pdf', status: 'ready' },
+      { id: '22222222-2222-2222-2222-222222222222', filename: 'guide-b.pdf', status: 'ready' },
+    ];
+  });
+  t.mock.method(ragStore, 'remove', async (id) => {
+    removedIds.push(id);
+    return true;
+  });
+
+  await forwardToRocketChat('telegram', '703', 'TG 703', '/delete', { privateChat: true });
+  assert.match(sent.at(-1).text, /Vui lòng nhập tên tài liệu/u);
+
+  await forwardToRocketChat('telegram', '703', 'TG 703', '/delete guide', { privateChat: true });
+  assert.match(sent.at(-1).text, /Có nhiều tài liệu khớp/u);
+  assert.deepEqual(removedIds, []);
+
+  await forwardToRocketChat('telegram', '703', 'TG 703', '/delete missing.pdf', { privateChat: true });
+  assert.match(sent.at(-1).text, /Không tìm thấy/u);
+  assert.deepEqual(removedIds, []);
+
+  await forwardToRocketChat('telegram', '703', 'TG 703', '/delete guide-a.pdf', { privateChat: true });
+  assert.match(sent.at(-1).text, /Đã xóa tài liệu “guide-a\.pdf”/u);
+  assert.deepEqual(removedIds, ['11111111-1111-1111-1111-111111111111']);
+  assert.equal(aiCalls, 0);
+});
+
+test('Messenger typing indicator sends typing_on/typing_off and room close clears conversationMemory', async (t) => {
+  const actions = [];
+  t.mock.method(facebook, 'sendSenderAction', async (psid, action) => actions.push({ psid, action }));
+
+  const stop = startTypingIndicator('facebook', 'psid-99');
+  stop();
+  stop();
+  assert.deepEqual(actions, [
+    { psid: 'psid-99', action: 'typing_on' },
+    { psid: 'psid-99', action: 'typing_off' },
+  ]);
+
+  conversationMemory.clearAll();
+  const entry = mapping.getOrCreate('telegram', '704');
+  mapping.update(entry, { visitorToken: 'visitor_704', roomId: 'room-704' });
+  t.mock.method(telegram, 'sendMessage', async () => {});
+  conversationMemory.recordTurn('telegram', '704', 'Câu cũ', 'Đáp cũ');
+  assert.equal(conversationMemory.getHistory('telegram', '704').length, 2);
+
+  await deliverAgentMessages(entry, [], true, { complete: true, roomId: 'room-704' });
+  assert.deepEqual(conversationMemory.getHistory('telegram', '704'), []);
 });

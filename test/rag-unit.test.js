@@ -362,3 +362,24 @@ test('rag answers: pure greetings/thanks skip RAG retrieval when no document is 
   });
   assert.equal(retrieveCalls, 1);
 });
+
+test('rag answers: findDocumentByName handles exact, partial, ambiguous and transient docs', () => {
+  const docs = [
+    { id: '1', filename: 'Policy-2025.pdf', status: 'ready' },
+    { id: '2', filename: 'policy-2026.pdf', status: 'ready' },
+    { id: '3', filename: 'User-Manual.docx', status: 'failed' },
+    { id: '4', filename: 'temp.txt', status: 'uploading' },
+    { id: '5', filename: 'old.txt', status: 'deleting' },
+  ];
+
+  assert.equal(ragAnswers.findDocumentByName(docs, 'policy-2025.pdf').match?.id, '1');
+  assert.equal(ragAnswers.findDocumentByName(docs, 'manual').match?.id, '3');
+
+  const amb = ragAnswers.findDocumentByName(docs, 'policy');
+  assert.equal(amb.match, null);
+  assert.equal(amb.ambiguous.length, 2);
+
+  assert.equal(ragAnswers.findDocumentByName(docs, 'temp.txt').match, null);
+  assert.equal(ragAnswers.findDocumentByName(docs, 'old.txt').match, null);
+  assert.equal(ragAnswers.findDocumentByName(docs, '').match, null);
+});
