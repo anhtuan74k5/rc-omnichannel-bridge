@@ -149,7 +149,7 @@ async function reindex(id) {
 
 function maxSemanticDistance() {
   const value = Number(process.env.RAG_MAX_DISTANCE);
-  return Number.isFinite(value) && value > 0 && value <= 2 ? value : 0.55;
+  return Number.isFinite(value) && value > 0 && value <= 2 ? value : 0.62;
 }
 
 function extractRequestedPage(question) {

@@ -81,7 +81,7 @@ the embedding model at bridge startup so the first query after idle stays fast.
 On CPU machines, you can tune `RAG_EMBEDDING_BATCH_SIZE` (default `16`),
 `RAG_EMBEDDING_TIMEOUT_MS` (default `60000` for indexing),
 `RAG_EMBEDDING_QUERY_TIMEOUT_MS` (default `15000` for live queries), and
-`RAG_MAX_DISTANCE` (default `0.55`). Changing either `RAG_EMBEDDING_BASE_URL` or
+`RAG_MAX_DISTANCE` (default `0.62`). Changing either `RAG_EMBEDDING_BASE_URL` or
 `RAG_EMBEDDING_MODEL` changes the embedding profile, so run
 `POST /documents/:id/reindex` for existing documents afterwards.
 

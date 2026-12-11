@@ -29,7 +29,7 @@ const DEFAULTS = Object.freeze({
   timezone: 'Asia/Bangkok',
   documentChunkSize: 1200,
   documentChunkOverlap: 150,
-  documentTopK: 4,
+  documentTopK: 6,
   documentSummaryTopK: 8,
   httpTimeoutMs: 15000,
   httpUploadTimeoutMs: 120000,

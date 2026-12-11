@@ -49,7 +49,7 @@ test('rag store helpers: owner scoping, file extensions and file reference detec
   assert.equal(ragStore.extractRequestedPage('Xin chào shop'), null);
 });
 
-test('rag store: maxSemanticDistance defaults to 0.55 and validates RAG_MAX_DISTANCE bounds', (t) => {
+test('rag store: maxSemanticDistance defaults to 0.62 and validates RAG_MAX_DISTANCE bounds', (t) => {
   const prev = process.env.RAG_MAX_DISTANCE;
   t.after(() => {
     if (prev === undefined) delete process.env.RAG_MAX_DISTANCE;
@@ -57,14 +57,14 @@ test('rag store: maxSemanticDistance defaults to 0.55 and validates RAG_MAX_DIST
   });
 
   delete process.env.RAG_MAX_DISTANCE;
-  assert.equal(ragStore.maxSemanticDistance(), 0.55);
+  assert.equal(ragStore.maxSemanticDistance(), 0.62);
 
   process.env.RAG_MAX_DISTANCE = '0.68';
   assert.equal(ragStore.maxSemanticDistance(), 0.68);
 
   for (const invalid of ['0', '-0.5', '2.5', 'not-a-number', '']) {
     process.env.RAG_MAX_DISTANCE = invalid;
-    assert.equal(ragStore.maxSemanticDistance(), 0.55, `invalid value: ${invalid}`);
+    assert.equal(ragStore.maxSemanticDistance(), 0.62, `invalid value: ${invalid}`);
   }
 });
 
