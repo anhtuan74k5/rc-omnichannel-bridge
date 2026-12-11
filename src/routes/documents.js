@@ -131,6 +131,7 @@ router.post('/documents/query', authenticate, requireRag, async (req, res) => {
             platform: 'admin',
             platformUserId: 'shared-preview',
             showSources: true,
+            precomputedRag: { focused: readyFocused || undefined, excerpts },
           });
         } catch (aiErr) {
           aiResult = { handled: false, error: aiErr.message || 'AI request failed.' };

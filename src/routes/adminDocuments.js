@@ -2,6 +2,29 @@ const express = require('express');
 const ragDb = require('../knowledge/rag/db');
 
 const router = express.Router();
+const DEFAULT_RC_URL = 'http://localhost:3000';
+
+function resolveRocketChatUrl(raw = process.env.RC_ROOT_URL || process.env.ROCKETCHAT_URL) {
+  const candidate = String(raw || '').trim();
+  if (!candidate) return DEFAULT_RC_URL;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return DEFAULT_RC_URL;
+    if (parsed.hostname.toLowerCase() === 'rocketchat') return DEFAULT_RC_URL;
+    return parsed.toString().replace(/\/+$/, '');
+  } catch {
+    return DEFAULT_RC_URL;
+  }
+}
+
+function escapeHtmlAttr(value) {
+  return String(value)
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
 
 const ADMIN_HTML = `<!doctype html>
 <html lang="vi">
@@ -625,7 +648,7 @@ const ADMIN_HTML = `<!doctype html>
 
       <div class="rc-nav-section">Liên kết nhanh</div>
       <nav class="rc-nav">
-        <a id="openRcLink" class="rc-nav-item" href="http://localhost:3000" target="_blank" rel="noopener noreferrer">
+        <a id="openRcLink" class="rc-nav-item" href="__RC_ROOT_URL__" target="_blank" rel="noopener noreferrer">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" x2="21" y1="14" y2="3"/>
           </svg>
@@ -1325,7 +1348,12 @@ router.get('/admin/documents', (req, res) => {
     'Content-Security-Policy',
     "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'"
   );
-  res.type('html').send(ragDb.enabled ? ADMIN_HTML : DISABLED_HTML);
+  const html = ragDb.enabled
+    ? ADMIN_HTML.replace('__RC_ROOT_URL__', escapeHtmlAttr(resolveRocketChatUrl()))
+    : DISABLED_HTML;
+  res.type('html').send(html);
 });
+
+router.resolveRocketChatUrl = resolveRocketChatUrl;
 
 module.exports = router;

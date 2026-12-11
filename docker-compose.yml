@@ -102,6 +102,7 @@ services:
     # These override .env so the same file works for `npm start` and for Docker.
     environment:
       ROCKETCHAT_URL: http://rocketchat:3000
+      RC_ROOT_URL: ${RC_ROOT_URL:-http://localhost:3000}
       PORT: 3001
       MAPPING_FILE: /app/data/mapping.json
       # One row per customer in the data volume; an existing mapping.json is imported once.

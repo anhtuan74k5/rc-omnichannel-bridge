@@ -54,7 +54,7 @@ const imageName = (image) => String(image || '').split('@')[0].split('/').pop().
 function parseDockerPs(text) {
   return String(text || '').split(/\r?\n/).filter((line) => line.trim().startsWith('{')).map((line) => {
     const row = JSON.parse(line);
-    return { name: row.Names, image: row.Image, state: row.State, status: row.Status };
+    return { name: row.Names, image: row.Image, state: row.State, status: row.Status, ports: row.Ports || '' };
   });
 }
 
@@ -77,6 +77,19 @@ function evaluateContainers(containers) {
 
 const bridgeContainers = (containers) => containers.filter((c) => c.state === 'running'
   && imageName(c.image) === 'rc-omnichannel-bridge' && !/rc-setup/.test(c.name || ''));
+
+function publishedHostPort(portsText, internalPort = 3001) {
+  const match = String(portsText || '').match(new RegExp(`:(\\d+)->${internalPort}/tcp`));
+  return match ? Number(match[1]) : null;
+}
+
+function resolveBridgePort(env, containers = [], fallbackPort = 3000) {
+  const docker = bridgeContainers(containers);
+  if (docker.length > 0) {
+    return publishedHostPort(docker[0].ports, 3001) || Number(env.BRIDGE_HOST_PORT || 3001);
+  }
+  return Number(env.PORT || fallbackPort);
+}
 
 // ---------------------------------------------------------------- Processes
 
@@ -107,14 +120,25 @@ function evaluateBridgeProcesses({ processes = [], listeners = [], port, contain
     return root;
   };
   const roots = [...new Set([...bridge].map(rootOf))];
-  const restart = 'Tắt mọi cửa sổ đang chạy bridge, rồi mở đúng một cửa sổ và chạy `npm run dev`.';
+  const restart = 'Tắt mọi cửa sổ đang chạy bridge, rồi mở đúng một cửa sổ và chạy `npm run dev` (hoặc chạy duy nhất 1 container Docker).';
   const docker = bridgeContainers(containers);
-  if (docker.length) {
-    return fail(name, `bridge cũng đang chạy trong Docker (${docker.map((c) => c.name).join(', ')})`,
-      `Chạy \`docker stop ${docker[0].name}\` để chỉ còn bản \`npm run dev\`.`);
+  if (docker.length > 1) {
+    return fail(name, `thấy ${docker.length} container bridge đang chạy (${docker.map((c) => c.name).join(', ')})`,
+      'Dừng bớt để chỉ còn đúng 1 container bridge.');
+  }
+  if (docker.length === 1 && roots.length > 0) {
+    return fail(name, `bridge đang chạy cả trên máy (PID ${roots.join(', ')}) lẫn trong Docker (${docker[0].name})`,
+      `Tắt bản \`npm run dev\` trên máy hoặc chạy \`docker stop ${docker[0].name}\` để tránh trùng tin.`);
+  }
+  if (docker.length === 1) {
+    const status = docker[0].status || 'running';
+    if (/unhealthy|starting/i.test(status)) {
+      return warn(name, `container Docker ${docker[0].name} (${status}), cổng ${port}`, 'Đợi container bridge healthy rồi chạy lại.');
+    }
+    return ok(name, `một bản trong Docker (${docker[0].name}), cổng ${port}`);
   }
   if (roots.length > 1) return fail(name, `thấy ${roots.length} bản bridge (PID ${roots.join(', ')})`, restart);
-  if (!listeners.length) return fail(name, `không tiến trình nào đang nghe cổng ${port}`, 'Chạy `npm run dev` ở thư mục dự án.');
+  if (!listeners.length) return fail(name, `không tiến trình nào đang nghe cổng ${port}`, 'Chạy `npm run dev` hoặc `docker compose up -d`.');
   if (!roots.length || !listeners.every((pid) => rootOf(pid) === roots[0])) {
     return fail(name, `cổng ${port} do tiến trình khác giữ (PID ${listeners.join(', ')})`, restart);
   }
@@ -129,10 +153,20 @@ async function getJson(fetchImpl, url, headers = {}) {
   return { status: res.status, ok: res.ok, body };
 }
 
+function isBridgeHealth(health) {
+  return Boolean(
+    health
+    && health.status === 'ok'
+    && typeof health.uptimeSeconds === 'number'
+    && typeof health.activeRooms === 'number'
+  );
+}
+
 function evaluateHealth(health, { now, telegramPolling, hasTelegram }) {
   const name = 'Bridge /health';
-  if (!health || health.status !== 'ok') {
-    return fail(name, 'bridge không trả lời ok', 'Xem cửa sổ `npm run dev`; khởi động lại bridge.');
+  if (!isBridgeHealth(health)) {
+    return fail(name, 'bridge không trả lời đúng /health (chưa chạy hoặc đang gọi nhầm cổng)',
+      'Kiểm tra `docker compose ps` (cổng BRIDGE_HOST_PORT, mặc định 3001) hoặc cửa sổ `npm run dev`.');
   }
   const rejected = Object.entries(health.credentialsRejectedAt || {}).filter(([, at]) => at).map(([p]) => p);
   const detail = [
@@ -233,7 +267,7 @@ async function checkTunnel(fetchImpl, env, port) {
   const { url, result } = evaluateTunnel(api && api.body && api.body.tunnels, expected, port);
   if (result) return { url, result };
   const health = await getJson(fetchImpl, `${url}/health`, { 'ngrok-skip-browser-warning': '1' }).catch(() => null);
-  if (!health || !health.ok || !health.body || health.body.status !== 'ok') {
+  if (!health || !health.ok || !isBridgeHealth(health.body)) {
     return {
       url,
       result: fail(name, `${url}/health không trả lời ok (${health ? `HTTP ${health.status}` : 'không kết nối được'})`,
@@ -398,7 +432,6 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
   const telegram = require('../src/platforms/telegram');
   const { API, ENV, DEFAULTS } = require('../src/constants/config');
 
-  const port = Number(env.PORT || DEFAULTS.port);
   const rocketChatUrl = trimUrl(env.ROCKETCHAT_URL) || 'http://localhost:3000';
   const polling = env.TELEGRAM_POLLING === 'true';
   const results = [];
@@ -411,13 +444,15 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
     results.push(fail('Docker', 'không chạy được `docker ps`', 'Mở Docker Desktop và đợi trạng thái Running.'));
   }
 
+  const port = resolveBridgePort(env, containers, DEFAULTS.port);
+
   const info = await getJson(fetchImpl, `${rocketChatUrl}/api/info`).catch(() => null);
   results.push(info && info.ok
     ? ok('Rocket.Chat', `${rocketChatUrl} trả lời, phiên bản ${(info.body && info.body.version) || '?'}`)
     : fail('Rocket.Chat', `${rocketChatUrl} không trả lời`, 'Kiểm tra container rocketchat; lần đầu khởi động mất 1-3 phút.'));
 
   const healthRes = await getJson(fetchImpl, `http://127.0.0.1:${port}/health`).catch(() => null);
-  const health = healthRes && healthRes.ok ? healthRes.body : null;
+  const health = healthRes && healthRes.ok && isBridgeHealth(healthRes.body) ? healthRes.body : null;
   results.push(evaluateHealth(health, { now, telegramPolling: polling, hasTelegram: Boolean(env.TELEGRAM_BOT_TOKEN) }));
 
   let machine = null;
@@ -427,7 +462,9 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
   }
   results.push(machine
     ? evaluateBridgeProcesses({ ...machine, port, containers })
-    : warn('Đúng một tiến trình bridge', 'không đọc được danh sách tiến trình (chỉ hỗ trợ Windows)', 'Tự kiểm tra bằng Task Manager.'));
+    : (bridgeContainers(containers).length
+      ? evaluateBridgeProcesses({ processes: [], listeners: [], port, containers })
+      : warn('Đúng một tiến trình bridge', 'không đọc được danh sách tiến trình (chỉ hỗ trợ Windows)', 'Tự kiểm tra bằng Task Manager.')));
 
   const tunnel = await checkTunnel(fetchImpl, env, port);
   results.push(tunnel.result);
@@ -591,8 +628,11 @@ module.exports = {
   evaluateTunnel,
   formatReport,
   isBridgeCommand,
+  isBridgeHealth,
   parseDockerPs,
   parsePowercfg,
   parseProcessQuery,
+  publishedHostPort,
+  resolveBridgePort,
   runChecks,
 };

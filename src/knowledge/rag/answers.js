@@ -121,28 +121,34 @@ async function prepare(question, context) {
   if (!db.enabled) return null;
   const owner = context.platform === 'telegram' && context.privateChat
     ? store.telegramOwner(context.platformUserId) : null;
-  const focused = await store.currentDocument(owner, question, context);
-  if (focused === null) {
-    return {
-      directReply: owner
-        ? 'Mình chưa tìm thấy tài liệu bạn đang nhắc tới. Bạn gửi file hoặc cho mình tên file nhé.'
-        : 'Mình chưa biết bạn đang nhắc tới tài liệu nào. Bạn cho mình biết tên tài liệu hoặc câu hỏi cụ thể nhé.',
-    };
-  }
-  if (focused && focused.status !== 'ready') {
-    return { directReply: statusMessage(focused.status, focused.filename) };
-  }
   const history = sanitizeHistory(context.history);
-  const summary = /\b(tom tat|summari[sz]e|summary|noi dung chinh)\b/.test(normalizeForIntent(question));
-  const retrievalQuery = buildRetrievalQuery(question, history);
-  const skipRetrieval = !focused && isChitchatWithoutDocIntent(question);
+  let focused;
   let excerpts;
-  if (skipRetrieval) {
-    excerpts = [];
-  } else if (focused && summary) {
-    excerpts = await store.summarize(owner, focused);
+  if (context.precomputedRag && Array.isArray(context.precomputedRag.excerpts)) {
+    focused = context.precomputedRag.focused || undefined;
+    excerpts = context.precomputedRag.excerpts;
   } else {
-    excerpts = await store.retrieve(owner, retrievalQuery, focused);
+    focused = await store.currentDocument(owner, question, context);
+    if (focused === null) {
+      return {
+        directReply: owner
+          ? 'Mình chưa tìm thấy tài liệu bạn đang nhắc tới. Bạn gửi file hoặc cho mình tên file nhé.'
+          : 'Mình chưa biết bạn đang nhắc tới tài liệu nào. Bạn cho mình biết tên tài liệu hoặc câu hỏi cụ thể nhé.',
+      };
+    }
+    if (focused && focused.status !== 'ready') {
+      return { directReply: statusMessage(focused.status, focused.filename) };
+    }
+    const summary = /\b(tom tat|summari[sz]e|summary|noi dung chinh)\b/.test(normalizeForIntent(question));
+    const retrievalQuery = buildRetrievalQuery(question, history);
+    const skipRetrieval = !focused && isChitchatWithoutDocIntent(question);
+    if (skipRetrieval) {
+      excerpts = [];
+    } else if (focused && summary) {
+      excerpts = await store.summarize(owner, focused);
+    } else {
+      excerpts = await store.retrieve(owner, retrievalQuery, focused);
+    }
   }
   const messages = [{ role: 'system', content: PROMPT }];
   if (context.runtimeContext) {

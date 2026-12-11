@@ -513,3 +513,75 @@ test('notifyExpiredHumanSessions sends conversation-closed notice once after AI_
   // Clean up test entry so later ticks do not see it.
   mapping.update(activeEntry, { agentActiveAt: 0 });
 });
+
+test('GET /admin/documents uses validated RC_ROOT_URL and POST /documents/query retrieves only once when askAi=true', async (t) => {
+  const { app } = require('../src/app');
+  const adminDocuments = require('../src/routes/adminDocuments');
+  const savedRcRoot = process.env.RC_ROOT_URL;
+  t.after(() => {
+    if (savedRcRoot === undefined) delete process.env.RC_ROOT_URL;
+    else process.env.RC_ROOT_URL = savedRcRoot;
+  });
+
+  // URL validator rejects unsafe protocols and internal Docker service hostnames.
+  assert.equal(adminDocuments.resolveRocketChatUrl('https://chat.company.example/'), 'https://chat.company.example');
+  assert.equal(adminDocuments.resolveRocketChatUrl('http://rocketchat:3000'), 'http://localhost:3000');
+  assert.equal(adminDocuments.resolveRocketChatUrl('javascript:alert(1)'), 'http://localhost:3000');
+
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+
+  process.env.RC_ROOT_URL = 'https://chat.company.example/';
+  const uiRes = await fetch(`http://127.0.0.1:${port}/admin/documents`);
+  assert.equal(uiRes.status, 200);
+  const html = await uiRes.text();
+  assert.match(html, /id="openRcLink"[^>]*href="https:\/\/chat\.company\.example"/);
+
+  // POST /documents/query with real ai.askAI must call ragStore.retrieve exactly once (no double retrieval).
+  let currentDocCalls = 0;
+  let retrieveCalls = 0;
+  t.mock.method(ragStore, 'currentDocument', async () => {
+    currentDocCalls += 1;
+    return undefined;
+  });
+  t.mock.method(ragStore, 'retrieve', async (owner) => {
+    retrieveCalls += 1;
+    assert.equal(owner, null);
+    return [{ filename: 'policy.md', page: null, text: 'Bảo hành 24 tháng cho máy tiêu chuẩn.' }];
+  });
+  const realFetch = global.fetch;
+  t.mock.method(global, 'fetch', async (url, init) => {
+    if (String(url).includes('/chat/completions')) {
+      return new Response(JSON.stringify({
+        choices: [{
+          message: {
+            content: JSON.stringify({
+              handled: true,
+              kind: 'document',
+              reply: 'Sản phẩm được bảo hành 24 tháng bạn nhé.',
+              sources: [1],
+            }),
+          },
+        }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return realFetch(url, init);
+  });
+
+  const queryRes = await fetch(`http://127.0.0.1:${port}/documents/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer unit-admin-key' },
+    body: JSON.stringify({ question: 'Bảo hành bao lâu?', askAi: true }),
+  });
+  assert.equal(queryRes.status, 200);
+  const queryBody = await queryRes.json();
+  assert.equal(queryBody.success, true);
+  assert.equal(currentDocCalls, 1, 'currentDocument must run once, not twice');
+  assert.equal(retrieveCalls, 1, 'retrieve must run once, not twice');
+  assert.equal(queryBody.excerpts.length, 1);
+  assert.equal(queryBody.ai.handled, true);
+  assert.match(queryBody.ai.reply, /24 tháng/);
+});

@@ -192,3 +192,36 @@ test('a stopped stack gives FAIL lines instead of crashing', async (t) => {
     assert.ok(failed.includes(name), name);
   }
 });
+
+test('Docker Compose bridge mode resolves port 3001, accepts single bridge container, and rejects non-bridge /health', () => {
+  const rows = check.parseDockerPs([
+    '{"Names":"rc-omnichannel-bridge-1","Image":"rc-omnichannel-bridge:local","State":"running","Status":"Up 10 minutes (healthy)","Ports":"127.0.0.1:3001->3001/tcp"}',
+    '{"Names":"rc-omnichannel-rocketchat-1","Image":"registry.rocket.chat/rocketchat/rocket.chat:8.9.0","State":"running","Status":"Up 10 minutes (healthy)","Ports":"127.0.0.1:3000->3000/tcp"}',
+  ].join('\n'));
+  assert.equal(check.publishedHostPort(rows[0].ports, 3001), 3001);
+  // Even when .env has PORT=3000 for local npm run dev, Docker bridge resolves to 3001.
+  assert.equal(check.resolveBridgePort({ PORT: '3000' }, rows, 3000), 3001);
+  // Without Docker bridge container, falls back to env.PORT.
+  assert.equal(check.resolveBridgePort({ PORT: '3000' }, [rows[1]], 3000), 3000);
+
+  // Single Docker bridge with zero host node bridge processes -> OK.
+  const dockerOnly = check.evaluateBridgeProcesses({ processes: [], listeners: [], port: 3001, containers: rows });
+  assert.equal(dockerOnly.level, 'ok');
+  assert.match(dockerOnly.detail, /Docker.*rc-omnichannel-bridge-1/);
+
+  // Two Docker bridge containers -> FAIL.
+  const twoDocker = check.evaluateBridgeProcesses({
+    processes: [],
+    listeners: [],
+    port: 3001,
+    containers: [...rows, { ...rows[0], name: 'other-bridge-1' }],
+  });
+  assert.equal(twoDocker.level, 'fail');
+
+  // Rocket.Chat /health (`{ status: 'ok' }` without bridge fields) must NOT pass as Bridge /health OK.
+  assert.equal(check.isBridgeHealth({ status: 'ok' }), false);
+  assert.equal(
+    check.evaluateHealth({ status: 'ok' }, { now: NOW, telegramPolling: true, hasTelegram: true }).level,
+    'fail'
+  );
+});

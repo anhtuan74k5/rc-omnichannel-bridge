@@ -8,6 +8,7 @@ const rocketchat = require('./rocketchat/rocketchat');
 const facebook = require('./platforms/facebook');
 const telegram = require('./platforms/telegram');
 const ai = require('./knowledge/ai');
+const conversationMemory = require('./knowledge/conversationMemory');
 const ragDb = require('./knowledge/rag/db');
 const ragEmbeddings = require('./knowledge/rag/embeddings');
 const ragWorker = require('./knowledge/rag/worker');
@@ -25,8 +26,9 @@ const TELEGRAM_POLLING_ENABLED = ENV.telegramPollingEnabled;
 const TELEGRAM_POLL_INTERVAL_MS = ENV.telegramPollIntervalMs;
 
 async function start() {
-  // Load persisted mapping.
+  // Load persisted mapping and short-term AI conversation history.
   mapping.load();
+  conversationMemory.load();
 
   // Verify required env vars are present. Use either a Personal Access Token
   // pair or username/password credentials for the Rocket.Chat agent.
@@ -124,6 +126,7 @@ async function start() {
     ])).every(Boolean);
     if (!drained) console.warn('[shutdown] Timed out; waiting messages are saved and resume on the next start.');
     await ragDb.close()?.catch(() => {});
+    conversationMemory.close();
     mapping.close();
     process.exit(0);
   };
