@@ -244,9 +244,12 @@ test('conversationMemory: trims turns, strips RAG citation footer, expires by TT
   // Other customer still intact before expiry.
   assert.equal(conversationMemory.getHistory('telegram', '202', t0 + 3000).length, 2);
 
-  // AI_HISTORY_MAX_TURNS=0 disables history cleanly.
+  // AI_HISTORY_MAX_TURNS=0 disables history cleanly, and unset defaults to 20.
   process.env.AI_HISTORY_MAX_TURNS = '0';
   assert.deepEqual(conversationMemory.getHistory('telegram', '202', t0 + 3000), []);
+  delete process.env.AI_HISTORY_MAX_TURNS;
+  const { ENV } = require('../src/constants/config');
+  assert.equal(ENV.aiHistoryMaxTurns, 20);
 });
 
 test('rag answers: buildRetrievalQuery enriches follow-ups and prepare injects history before JSON payload', async (t) => {

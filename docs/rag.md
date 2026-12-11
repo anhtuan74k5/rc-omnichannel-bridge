@@ -85,7 +85,7 @@ On CPU machines, you can tune `RAG_EMBEDDING_BATCH_SIZE` (default `16`),
 `RAG_EMBEDDING_MODEL` changes the embedding profile, so run
 `POST /documents/:id/reindex` for existing documents afterwards.
 
-Short-term conversation memory (`AI_HISTORY_MAX_TURNS`, default `6`, and
+Short-term conversation memory (`AI_HISTORY_MAX_TURNS`, default `20`, and
 `AI_HISTORY_TTL_MINUTES`, default `30`) keeps recent turns in memory for follow-up
 questions and clears automatically on `/clear`, `/bot`, handoff, or agent takeover.
 Public weather/Wikipedia lookup is disabled by default (`AI_LIVE_LOOKUP=false`) so

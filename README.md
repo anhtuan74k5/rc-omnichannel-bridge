@@ -302,7 +302,7 @@ Tokens and secrets are never written to the log.
 | `AI_JSON_MODE` | `true` | Ask for a JSON answer (`response_format`); retried without it if the provider rejects it |
 | `AI_MAX_TOKENS` | `4096` | Longest answer the model may produce; `0` keeps the provider's default |
 | `AI_LIVE_LOOKUP` | `false` | Opt-in public weather/Wikipedia lookup; off by default so support/RAG queries are not intercepted |
-| `AI_HISTORY_MAX_TURNS` | `6` | Short-term in-memory conversation turns (`user`+`assistant`) kept per customer for follow-ups; `0` disables |
+| `AI_HISTORY_MAX_TURNS` | `20` | Short-term in-memory conversation turns (`user`+`assistant`) kept per customer for follow-ups; `0` disables |
 | `AI_HISTORY_TTL_MINUTES` | `30` | Idle minutes before short-term AI conversation history expires |
 | `ADMIN_API_KEY` | empty | Bearer key for `/documents` and `/admin/documents`; empty disables document endpoints (`503`) |
 | `REQUEST_BODY_LIMIT` | `2mb` | Body limit for `/documents/upload` only |

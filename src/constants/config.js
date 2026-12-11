@@ -22,7 +22,7 @@ const DEFAULTS = Object.freeze({
   aiBaseUrl: 'https://api.openai.com/v1',
   aiModel: 'gpt-4o-mini',
   aiResumeAfterMinutes: 30,
-  aiHistoryMaxTurns: 6,
+  aiHistoryMaxTurns: 20,
   aiHistoryTtlMinutes: 30,
   aiTimeoutMs: 30000,
   aiMaxTokens: 4096,
@@ -198,7 +198,7 @@ const ENV = Object.freeze({
     const raw = process.env.AI_HISTORY_MAX_TURNS;
     if (raw === undefined || raw === '') return DEFAULTS.aiHistoryMaxTurns;
     const value = Number(raw);
-    return Number.isFinite(value) ? Math.max(0, Math.min(20, Math.floor(value))) : DEFAULTS.aiHistoryMaxTurns;
+    return Number.isFinite(value) ? Math.max(0, Math.min(40, Math.floor(value))) : DEFAULTS.aiHistoryMaxTurns;
   },
   get aiHistoryTtlMs() {
     const raw = process.env.AI_HISTORY_TTL_MINUTES;
