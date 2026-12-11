@@ -267,7 +267,9 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
     //    customer on the platform.
     if (aiReply) {
       const entry = mapping.findByPlatformUser(platform, platformUserId);
-      if (entry && entry.aiOutageNoticeAt) mapping.update(entry, { aiOutageNoticeAt: 0 });
+      if (entry && (entry.aiOutageNoticeAt || entry.aiHandoffAt || entry.agentActiveAt)) {
+        mapping.update(entry, { aiOutageNoticeAt: 0, aiHandoffAt: 0, agentActiveAt: 0 });
+      }
       await post('ai-log', visitorToken, roomId, MESSAGES.bridge.aiReplyForRoom(aiReply), deliveryOptions);
       await answerCustomer();
     } else if (aiEnabled && !aiPaused) {

@@ -34,6 +34,7 @@ const inbound = require('../src/core/inboundRetries');
 const { forwardToRocketChat } = require('../src/inbound/forwardToRocketChat');
 const { handleTelegramDocument } = require('../src/inbound/telegram');
 const { deliverAgentMessages } = require('../src/outbound/deliverAgentMessages');
+const { notifyExpiredHumanSessions } = require('../src/outbound/pollAgentMessages');
 const { startTypingIndicator } = require('../src/outbound/sendReply');
 
 test.before(() => mapping.load());
@@ -478,4 +479,37 @@ test('Messenger typing indicator sends typing_on/typing_off and room close clear
 
   await deliverAgentMessages(entry, [], true, { complete: true, roomId: 'room-704' });
   assert.deepEqual(conversationMemory.getHistory('telegram', '704'), []);
+});
+
+test('notifyExpiredHumanSessions sends conversation-closed notice once after AI_RESUME_AFTER_MINUTES', async (t) => {
+  const { ENV } = require('../src/constants/config');
+  const { MESSAGES } = require('../src/constants/messages');
+  const sent = [];
+  t.mock.method(telegram, 'sendMessage', async (chatId, text) => sent.push({ chatId, text }));
+
+  const now = Date.now();
+  const activeEntry = mapping.getOrCreate('telegram', '706');
+  mapping.update(activeEntry, { visitorToken: 'v_706', roomId: 'r_706', agentActiveAt: now - 5000, aiHandoffAt: 0 });
+
+  const expiredEntry = mapping.getOrCreate('telegram', '707');
+  mapping.update(expiredEntry, { visitorToken: 'v_707', roomId: 'r_707', aiHandoffAt: now - ENV.aiResumeAfterMs - 1000, agentActiveAt: 0 });
+  conversationMemory.recordTurn('telegram', '707', 'Cũ', 'Đáp cũ');
+
+  const count1 = await notifyExpiredHumanSessions(now);
+  assert.equal(count1, 1);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].chatId, '707');
+  assert.equal(sent[0].text, MESSAGES.bridge.conversationClosed);
+  assert.equal(expiredEntry.aiHandoffAt, 0);
+  assert.equal(expiredEntry.agentActiveAt, 0);
+  assert.deepEqual(conversationMemory.getHistory('telegram', '707'), []);
+  assert.ok(activeEntry.agentActiveAt > 0, 'non-expired session must stay untouched');
+
+  // Second tick must not send a duplicate notice.
+  const count2 = await notifyExpiredHumanSessions(now + 10000);
+  assert.equal(count2, 0);
+  assert.equal(sent.length, 1);
+
+  // Clean up test entry so later ticks do not see it.
+  mapping.update(activeEntry, { agentActiveAt: 0 });
 });
