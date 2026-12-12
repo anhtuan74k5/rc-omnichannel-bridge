@@ -117,3 +117,39 @@ test('the retry happens only once, and not for other errors', async (t) => {
   await assert.rejects(ask(), /AI API error 400/);
   assert.equal(other.requests.length, 1);
 });
+
+test('transient network error and HTTP 503 retry once; HTTP 500 and AbortError do not retry', async (t) => {
+  const savedFetch = global.fetch;
+  t.after(() => { global.fetch = savedFetch; });
+
+  // 1. Transient TypeError (dropped socket / fetch failed) retries once and succeeds.
+  let calls = 0;
+  global.fetch = async () => {
+    calls += 1;
+    if (calls === 1) throw new TypeError('fetch failed');
+    return new Response(JSON.stringify(completion(JSON.stringify(answer)).body), { status: 200 });
+  };
+  assert.deepEqual(await ask(), answer);
+  assert.equal(calls, 2);
+
+  // 2. Transient HTTP 503 retries once and succeeds.
+  const state503 = world(t, { status: 503, body: { error: 'bad gateway' } }, completion(JSON.stringify(answer)));
+  assert.deepEqual(await ask(), answer);
+  assert.equal(state503.requests.length, 2);
+
+  // 3. HTTP 500 does NOT retry (preserves fast fallback behavior).
+  const state500 = world(t, { status: 500, body: { error: 'boom' } });
+  await assert.rejects(ask(), /AI API error 500/);
+  assert.equal(state500.requests.length, 1);
+
+  // 4. AbortError timeout does NOT retry.
+  let abortCalls = 0;
+  global.fetch = async () => {
+    abortCalls += 1;
+    const err = new Error('aborted');
+    err.name = 'AbortError';
+    throw err;
+  };
+  await assert.rejects(ask(), /aborted/);
+  assert.equal(abortCalls, 1);
+});

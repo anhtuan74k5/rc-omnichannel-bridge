@@ -788,6 +788,19 @@ const ADMIN_HTML = `<!doctype html>
     </div>
   </div>
 
+  <!-- Duplicate Filename Replace Modal -->
+  <div id="duplicateModal" class="rc-modal-bg hidden" role="dialog" aria-modal="true" aria-labelledby="duplicateModalTitle">
+    <div class="rc-modal">
+      <h3 id="duplicateModalTitle">Tài liệu cùng tên đã tồn tại</h3>
+      <p id="duplicateModalText"></p>
+      <div class="rc-modal-foot">
+        <button id="dupSkipBtn" class="rc-btn rc-btn-ghost" type="button">Bỏ qua</button>
+        <button id="dupKeepBtn" class="rc-btn rc-btn-secondary" type="button">Giữ cả 2 bản</button>
+        <button id="dupReplaceBtn" class="rc-btn rc-btn-primary" type="button">Thay thế bản cũ</button>
+      </div>
+    </div>
+  </div>
+
   <div id="toastStack" class="rc-toasts" aria-live="polite"></div>
 
   <script>
@@ -819,6 +832,11 @@ const ADMIN_HTML = `<!doctype html>
     const deleteModalText = document.getElementById('deleteModalText');
     const cancelDeleteBtn = document.getElementById('cancelDeleteBtn');
     const confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
+    const duplicateModal = document.getElementById('duplicateModal');
+    const duplicateModalText = document.getElementById('duplicateModalText');
+    const dupSkipBtn = document.getElementById('dupSkipBtn');
+    const dupKeepBtn = document.getElementById('dupKeepBtn');
+    const dupReplaceBtn = document.getElementById('dupReplaceBtn');
     const toastStack = document.getElementById('toastStack');
 
     const FAILURE_LABELS = {
@@ -1056,14 +1074,47 @@ const ADMIN_HTML = `<!doctype html>
       return true;
     }
 
+    function askDuplicateAction(existingDoc) {
+      return new Promise((resolve) => {
+        duplicateModalText.textContent = 'Tài liệu "' + existingDoc.filename + '" đã có trong kho. Chọn "Thay thế bản cũ" để cập nhật không gián đoạn (tránh trợ lý AI đọc nhầm 2 phiên bản cũ và mới).';
+        duplicateModal.classList.remove('hidden');
+        const finish = (choice) => {
+          duplicateModal.classList.add('hidden');
+          dupReplaceBtn.onclick = null;
+          dupKeepBtn.onclick = null;
+          dupSkipBtn.onclick = null;
+          duplicateModal.onclick = null;
+          resolve(choice);
+        };
+        dupReplaceBtn.onclick = () => finish('replace');
+        dupKeepBtn.onclick = () => finish('keep');
+        dupSkipBtn.onclick = () => finish('skip');
+        duplicateModal.onclick = (e) => { if (e.target === duplicateModal) finish('skip'); };
+      });
+    }
+
     async function uploadFiles(fileList, replacesId) {
       const files = Array.from(fileList || []);
       if (!files.length) return;
+      let uploadedCount = 0;
+      let replacedCount = 0;
       for (const file of files) {
-        showToast((replacesId ? 'Đang cập nhật "' : 'Đang tải lên "') + file.name + '"...', '');
+        let effectiveReplacesId = replacesId || null;
+        if (!effectiveReplacesId) {
+          const normalizedName = String(file.name || '').normalize('NFC').toLowerCase();
+          const existing = allDocs.find(
+            (d) => d.status === 'ready' && String(d.filename || '').normalize('NFC').toLowerCase() === normalizedName
+          );
+          if (existing) {
+            const action = await askDuplicateAction(existing);
+            if (action === 'skip') continue;
+            if (action === 'replace') effectiveReplacesId = existing.id;
+          }
+        }
+        showToast((effectiveReplacesId ? 'Đang cập nhật "' : 'Đang tải lên "') + file.name + '"...', '');
         const buf = await file.arrayBuffer();
         let url = '/documents/upload/file?scope=shared&filename=' + encodeURIComponent(file.name);
-        if (replacesId) url += '&replaces=' + encodeURIComponent(replacesId);
+        if (effectiveReplacesId) url += '&replaces=' + encodeURIComponent(effectiveReplacesId);
         const res = await apiFetch(url, {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
@@ -1075,10 +1126,13 @@ const ADMIN_HTML = `<!doctype html>
           await loadDocs();
           return;
         }
+        uploadedCount += 1;
+        if (effectiveReplacesId) replacedCount += 1;
       }
-      showToast(replacesId
+      if (!uploadedCount) return;
+      showToast(replacedCount === uploadedCount
         ? 'Đã tải bản cập nhật. Bản cũ vẫn hoạt động tới khi bản mới sẵn sàng.'
-        : ('Đã tải lên ' + files.length + ' tài liệu vào hàng đợi đồng bộ.'), 'ok');
+        : ('Đã tải lên ' + uploadedCount + ' tài liệu vào hàng đợi đồng bộ.'), 'ok');
       await loadDocs();
     }
 

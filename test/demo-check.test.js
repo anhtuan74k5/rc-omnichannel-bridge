@@ -204,6 +204,17 @@ test('Docker Compose bridge mode resolves port 3001, accepts single bridge conta
   // Without Docker bridge container, falls back to env.PORT.
   assert.equal(check.resolveBridgePort({ PORT: '3000' }, [rows[1]], 3000), 3000);
 
+  // In Docker bridge mode, Rocket.Chat check targets the local Docker Rocket.Chat (not an external ROCKETCHAT_URL in .env).
+  assert.equal(
+    check.resolveRocketChatUrl({ ROCKETCHAT_URL: 'https://dev.example.net', RC_HOST_PORT: '3000' }, rows),
+    'http://127.0.0.1:3000'
+  );
+  // Outside Docker bridge mode, uses env.ROCKETCHAT_URL as before.
+  assert.equal(
+    check.resolveRocketChatUrl({ ROCKETCHAT_URL: 'https://dev.example.net/' }, [rows[1]]),
+    'https://dev.example.net'
+  );
+
   // Single Docker bridge with zero host node bridge processes -> OK.
   const dockerOnly = check.evaluateBridgeProcesses({ processes: [], listeners: [], port: 3001, containers: rows });
   assert.equal(dockerOnly.level, 'ok');

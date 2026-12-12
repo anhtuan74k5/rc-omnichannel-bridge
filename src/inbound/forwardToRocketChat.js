@@ -128,13 +128,13 @@ async function forwardToRocketChatInner(platform, platformUserId, name, text, op
           const docs = await ragStore.list(owner);
           const { match, ambiguous } = ragAnswers.findDocumentByName(docs, targetName);
           if (ambiguous.length > 0) {
-            const names = ambiguous.slice(0, 5).map((d) => `• ${d.filename}`).join('\n');
+            const names = ambiguous.slice(0, 5).map((d) => `• ${ragAnswers.defangFilenameTld(d.filename)}`).join('\n');
             reply = `Có nhiều tài liệu khớp với “${targetName}”. Bạn hãy nhập chính xác tên file muốn xóa:\n${names}`;
           } else if (!match) {
             reply = `Không tìm thấy tài liệu cá nhân nào khớp với “${targetName}”. Gõ /files để xem danh sách tài liệu của bạn.`;
           } else {
             await ragStore.remove(match.id);
-            reply = `Đã xóa tài liệu “${match.filename}”.`;
+            reply = `Đã xóa tài liệu “${ragAnswers.defangFilenameTld(match.filename)}”.`;
           }
         } catch (err) {
           console.warn('[rag] Could not delete Telegram document:', err.message);

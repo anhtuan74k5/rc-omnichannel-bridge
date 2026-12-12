@@ -35,9 +35,10 @@ When a particular document is selected, use only the document or clarify result.
 is rendered separately by the application. Do not invent page numbers or source names.`;
 
 function statusMessage(status, filename) {
-  if (status === 'ready') return `Mình đã đọc xong “${filename}”. Bạn có thể hỏi về tài liệu này.`;
-  if (status === 'failed') return `Mình chưa đọc được “${filename}”. Bạn có thể thử lại với bản có văn bản đọc được.`;
-  return `Mình đang xử lý “${filename}”. Bạn có thể hỏi khi mình báo đã đọc xong.`;
+  const safeName = defangFilenameTld(filename);
+  if (status === 'ready') return `Mình đã đọc xong “${safeName}”. Bạn có thể hỏi về tài liệu này.`;
+  if (status === 'failed') return `Mình chưa đọc được “${safeName}”. Bạn có thể thử lại với bản có văn bản đọc được.`;
+  return `Mình đang xử lý “${safeName}”. Bạn có thể hỏi khi mình báo đã đọc xong.`;
 }
 
 function formatDocumentList(documents, focusedId = null) {

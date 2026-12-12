@@ -1,6 +1,7 @@
 const express = require('express');
 const ai = require('../knowledge/ai');
 const documents = require('../knowledge/documents');
+const ragAnswers = require('../knowledge/rag/answers');
 const ragDb = require('../knowledge/rag/db');
 const rag = require('../knowledge/rag/store');
 const { authorizeAdmin } = require('../auth');
@@ -114,17 +115,44 @@ router.post('/documents/query', authenticate, requireRag, async (req, res) => {
     }
     const askAi = req.body?.askAi === true;
     const started = Date.now();
+    if (askAi && ai.requestsHumanAgent(question)) {
+      return res.json({
+        success: true,
+        elapsedMs: Date.now() - started,
+        selectedDocument: null,
+        excerpts: [],
+        ai: { handled: false, reason: 'human_requested' },
+      });
+    }
     const focused = await rag.currentDocument(null, question, {});
     const readyFocused = focused && focused.status === 'ready' ? focused : null;
-    const summary = Boolean(readyFocused)
-      && /\b(tom tat|summari[sz]e|summary|noi dung chinh)\b/.test(documents.normalizeForIntent(question));
-    const excerpts = summary
-      ? await rag.summarize(null, readyFocused)
-      : await rag.retrieve(null, question, readyFocused);
+    let excerpts = [];
+    let directAiResult = null;
+    if (focused === null) {
+      directAiResult = {
+        handled: true,
+        reply: 'Mình chưa biết bạn đang nhắc tới tài liệu nào. Bạn cho mình biết tên tài liệu hoặc câu hỏi cụ thể nhé.',
+      };
+    } else if (focused && focused.status !== 'ready') {
+      directAiResult = {
+        handled: true,
+        reply: ragAnswers.statusMessage(focused.status, focused.filename),
+      };
+    } else if (!readyFocused && askAi && ragAnswers.isChitchatWithoutDocIntent(question)) {
+      excerpts = [];
+    } else {
+      const summary = Boolean(readyFocused)
+        && /\b(tom tat|summari[sz]e|summary|noi dung chinh)\b/.test(documents.normalizeForIntent(question));
+      excerpts = summary
+        ? await rag.summarize(null, readyFocused)
+        : await rag.retrieve(null, question, readyFocused);
+    }
     let aiResult = null;
     if (askAi) {
       if (!ai.isEnabled()) {
         aiResult = { handled: false, error: 'AI is disabled.' };
+      } else if (directAiResult) {
+        aiResult = directAiResult;
       } else {
         try {
           aiResult = await ai.askAI(question, {
@@ -134,6 +162,7 @@ router.post('/documents/query', authenticate, requireRag, async (req, res) => {
             precomputedRag: { focused: readyFocused || undefined, excerpts },
           });
         } catch (aiErr) {
+          console.error('[documents/query] AI preview failed:', aiErr.message || 'unknown error');
           aiResult = { handled: false, error: aiErr.message || 'AI request failed.' };
         }
       }
@@ -141,7 +170,7 @@ router.post('/documents/query', authenticate, requireRag, async (req, res) => {
     res.json({
       success: true,
       elapsedMs: Date.now() - started,
-      selectedDocument: readyFocused?.filename ?? null,
+      selectedDocument: focused?.filename ?? null,
       excerpts,
       ...(askAi ? { ai: aiResult } : {}),
     });

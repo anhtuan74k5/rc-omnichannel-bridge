@@ -427,4 +427,5 @@ test('rag answers: RAG_SHOW_SOURCES hides internal shared filenames by default a
   assert.equal(ragAnswers.defangFilenameTld('policy.md'), 'policy.\u2060md');
   assert.equal(ragAnswers.defangFilenameTld('policy.pdf'), 'policy.pdf');
   assert.equal(ragAnswers.defangFilenameTld('prices.csv'), 'prices.csv');
+  assert.match(ragAnswers.statusMessage('ready', 'policy.md'), /policy\.\u2060md/);
 });

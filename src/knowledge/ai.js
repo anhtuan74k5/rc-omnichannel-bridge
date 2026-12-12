@@ -102,20 +102,53 @@ function getStaticReply(customerMessage) {
   return '';
 }
 
-function requestCompletion(messages, jsonMode) {
+const TRANSIENT_AI_STATUS = new Set([502, 503, 504]);
+const TRANSIENT_NETWORK_CODES = new Set([
+  'ECONNRESET', 'EPIPE', 'ETIMEDOUT', 'ECONNREFUSED', 'UND_ERR_SOCKET', 'UND_ERR_CONNECT_TIMEOUT',
+]);
+
+function isTransientNetworkError(err) {
+  if (!err || err.name === 'AbortError') return false;
+  const code = String(err.code || (err.cause && err.cause.code) || '');
+  return err.name === 'TypeError' || TRANSIENT_NETWORK_CODES.has(code);
+}
+
+async function requestCompletion(messages, jsonMode) {
   const body = { model: AI_MODEL, messages, temperature: 0.3 };
   if (ENV.aiMaxTokens > 0) body.max_tokens = ENV.aiMaxTokens;
   if (jsonMode) body.response_format = { type: 'json_object' };
-  // A slow model must not hold the conversation forever: on timeout the caller
-  // falls back to the human agent.
-  return fetchWithTimeout(`${AI_BASE_URL}/chat/completions`, {
+  const url = `${AI_BASE_URL}/chat/completions`;
+  const init = {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${AI_API_KEY}`,
     },
     body: JSON.stringify(body),
-  }, { timeoutMs: ENV.aiTimeoutMs, retries: 0 });
+  };
+  // A slow model must not hold the conversation forever: on timeout (AbortError)
+  // or HTTP 500 the caller falls back immediately. Retry once only on dropped
+  // keep-alive sockets or gateway 502/503/504 blips.
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const res = await fetchWithTimeout(url, init, { timeoutMs: ENV.aiTimeoutMs, retries: 0 });
+      if (attempt === 0 && TRANSIENT_AI_STATUS.has(res.status)) {
+        log.warn('[ai] Transient upstream HTTP status, retrying once', { status: res.status });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      return res;
+    } catch (err) {
+      if (attempt === 0 && isTransientNetworkError(err)) {
+        log.warn('[ai] Transient network error calling AI API, retrying once', {
+          code: err.code || (err.cause && err.cause.code) || err.name || 'network',
+        });
+        await new Promise((resolve) => setTimeout(resolve, 250));
+        continue;
+      }
+      throw err;
+    }
+  }
 }
 
 function rejectsJsonMode(status, data) {

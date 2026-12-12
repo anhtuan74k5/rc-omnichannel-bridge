@@ -25,6 +25,27 @@ const POLL_INTERVAL_MS = ENV.rocketChatPollIntervalMs;
 const TELEGRAM_POLLING_ENABLED = ENV.telegramPollingEnabled;
 const TELEGRAM_POLL_INTERVAL_MS = ENV.telegramPollIntervalMs;
 
+function isAuthError(err) {
+  const status = Number(err && err.status);
+  return status === 401 || status === 403 || /\b(?:401|403|unauthorized)\b/i.test(String(err && err.message || ''));
+}
+
+async function loginAgentWithRetry({
+  login = () => rocketchat.loginAgent(),
+  maxAttempts = Math.max(1, Number(process.env.ROCKETCHAT_STARTUP_RETRIES || 15)),
+  delayMs = Math.max(0, Number(process.env.ROCKETCHAT_STARTUP_RETRY_DELAY_MS ?? 3000)),
+} = {}) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    try {
+      return await login();
+    } catch (err) {
+      if (attempt >= maxAttempts || isAuthError(err)) throw err;
+      console.warn(`[startup] Rocket.Chat not ready (attempt ${attempt}/${maxAttempts}): ${err.message}. Retrying in ${Math.round(delayMs / 1000)}s...`);
+      await new Promise((resolve) => setTimeout(resolve, delayMs));
+    }
+  }
+}
+
 async function start() {
   // Load persisted mapping and short-term AI conversation history.
   mapping.load();
@@ -52,9 +73,10 @@ async function start() {
     }
   }
 
-  // Pre-login the agent so the first webhook is fast.
+  // Pre-login the agent so the first webhook is fast. Retry transient startup
+  // network errors so Docker cold boots do not crash-loop while Rocket.Chat starts.
   try {
-    await rocketchat.loginAgent();
+    await loginAgentWithRetry();
   } catch (err) {
     console.error('[startup] Initial agent login failed:', err.message);
     console.error('[startup] Check ROCKETCHAT_URL / credentials and try again.');
@@ -134,4 +156,4 @@ async function start() {
   process.once('SIGTERM', () => shutdown('SIGTERM'));
 }
 
-module.exports = { start };
+module.exports = { loginAgentWithRetry, start };

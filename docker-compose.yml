@@ -97,6 +97,7 @@ services:
     image: rc-omnichannel-bridge:local
     restart: unless-stopped
     depends_on:
+      rocketchat: { condition: service_healthy }
       rc-setup: { condition: service_completed_successfully }
     env_file: ${BRIDGE_ENV_FILE:-.env}
     # These override .env so the same file works for `npm start` and for Docker.

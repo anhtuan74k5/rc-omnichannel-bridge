@@ -585,3 +585,102 @@ test('GET /admin/documents uses validated RC_ROOT_URL and POST /documents/query 
   assert.equal(queryBody.ai.handled, true);
   assert.match(queryBody.ai.reply, /24 tháng/);
 });
+
+test('POST /documents/query matches live customer edge cases (handoff, missing file, chitchat) and server startup retries transient Rocket.Chat failures', async (t) => {
+  const { app } = require('../src/app');
+  const { loginAgentWithRetry } = require('../src/server');
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+
+  // Admin UI includes duplicate-file replace modal and valid JS.
+  const uiHtml = await (await fetch(`http://127.0.0.1:${port}/admin/documents`)).text();
+  assert.match(uiHtml, /id="duplicateModal"/);
+  const scriptMatch = /<script>([\s\S]*?)<\/script>/.exec(uiHtml);
+  assert.ok(scriptMatch);
+  assert.doesNotThrow(() => new Function(scriptMatch[1]));
+
+  let retrieveCalls = 0;
+  let llmCalls = 0;
+  let focusMode = undefined;
+  t.mock.method(ragStore, 'currentDocument', async () => focusMode);
+  t.mock.method(ragStore, 'retrieve', async () => {
+    retrieveCalls += 1;
+    return [{ filename: 'policy.md', page: null, text: 'Some chunk' }];
+  });
+  const realFetch = global.fetch;
+  t.mock.method(global, 'fetch', async (url, init) => {
+    if (String(url).includes('/chat/completions')) {
+      llmCalls += 1;
+      return new Response(JSON.stringify({
+        choices: [{ message: { content: JSON.stringify({ handled: true, kind: 'general', reply: 'Chào bạn!' }) } }],
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
+    return realFetch(url, init);
+  });
+
+  const postQuery = (body) => realFetch(`http://127.0.0.1:${port}/documents/query`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: 'Bearer unit-admin-key' },
+    body: JSON.stringify(body),
+  }).then((r) => r.json());
+
+  // 1. Explicit human handoff skips retrieval and LLM.
+  const handoff = await postQuery({ question: 'Cho gặp nhân viên hỗ trợ nhé', askAi: true });
+  assert.equal(handoff.success, true);
+  assert.deepEqual(handoff.excerpts, []);
+  assert.deepEqual(handoff.ai, { handled: false, reason: 'human_requested' });
+  assert.equal(retrieveCalls, 0);
+  assert.equal(llmCalls, 0);
+
+  // 2. Missing named file (focused === null) skips retrieval and LLM with polite Vietnamese notice.
+  focusMode = null;
+  const missing = await postQuery({ question: 'Tóm tắt file khong-ton-tai.pdf', askAi: true });
+  assert.equal(missing.success, true);
+  assert.deepEqual(missing.excerpts, []);
+  assert.equal(missing.ai.handled, true);
+  assert.match(missing.ai.reply, /chưa biết bạn đang nhắc tới tài liệu nào/u);
+  assert.equal(retrieveCalls, 0);
+  assert.equal(llmCalls, 0);
+
+  // 3. Pure chitchat skips retrieval (0 excerpts) while still asking LLM for warm reply.
+  focusMode = undefined;
+  const chitchat = await postQuery({ question: 'xin chào shop', askAi: true });
+  assert.equal(chitchat.success, true);
+  assert.deepEqual(chitchat.excerpts, []);
+  assert.equal(chitchat.ai.handled, true);
+  assert.equal(retrieveCalls, 0);
+  assert.equal(llmCalls, 1);
+
+  // 4. loginAgentWithRetry retries transient network errors and fails fast on 401.
+  let bootAttempts = 0;
+  const token = await loginAgentWithRetry({
+    maxAttempts: 4,
+    delayMs: 5,
+    login: async () => {
+      bootAttempts += 1;
+      if (bootAttempts < 3) throw new TypeError('fetch failed');
+      return { authToken: 'ok' };
+    },
+  });
+  assert.deepEqual(token, { authToken: 'ok' });
+  assert.equal(bootAttempts, 3);
+
+  let authAttempts = 0;
+  await assert.rejects(
+    loginAgentWithRetry({
+      maxAttempts: 4,
+      delayMs: 5,
+      login: async () => {
+        authAttempts += 1;
+        const err = new Error('Unauthorized');
+        err.status = 401;
+        throw err;
+      },
+    }),
+    /Unauthorized/
+  );
+  assert.equal(authAttempts, 1, '401 auth errors must not waste retries');
+});

@@ -91,6 +91,16 @@ function resolveBridgePort(env, containers = [], fallbackPort = 3000) {
   return Number(env.PORT || fallbackPort);
 }
 
+function resolveRocketChatUrl(env, containers = []) {
+  const docker = bridgeContainers(containers);
+  if (docker.length > 0) {
+    const rc = containers.find((c) => c.state === 'running' && SERVICES[0][1](imageName(c.image)));
+    const rcPort = (rc && publishedHostPort(rc.ports, 3000)) || Number(env.RC_HOST_PORT || 3000);
+    return `http://127.0.0.1:${rcPort}`;
+  }
+  return trimUrl(env.ROCKETCHAT_URL) || 'http://localhost:3000';
+}
+
 // ---------------------------------------------------------------- Processes
 
 /** True for a node process that runs this bridge's index.js. */
@@ -432,7 +442,6 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
   const telegram = require('../src/platforms/telegram');
   const { API, ENV, DEFAULTS } = require('../src/constants/config');
 
-  const rocketChatUrl = trimUrl(env.ROCKETCHAT_URL) || 'http://localhost:3000';
   const polling = env.TELEGRAM_POLLING === 'true';
   const results = [];
 
@@ -445,6 +454,7 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
   }
 
   const port = resolveBridgePort(env, containers, DEFAULTS.port);
+  const rocketChatUrl = resolveRocketChatUrl(env, containers);
 
   const info = await getJson(fetchImpl, `${rocketChatUrl}/api/info`).catch(() => null);
   results.push(info && info.ok
@@ -634,5 +644,6 @@ module.exports = {
   parseProcessQuery,
   publishedHostPort,
   resolveBridgePort,
+  resolveRocketChatUrl,
   runChecks,
 };

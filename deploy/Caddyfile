@@ -12,7 +12,7 @@
 	}
 
 	# Internal bridge routes (Rocket.Chat -> bridge webhook, health, document admin): never expose.
-	@internal path /webhook/rocketchat /health /documents /documents/* /admin/documents /metrics
+	@internal path /webhook/rocketchat /health /documents /documents/* /admin/documents /admin/documents/* /metrics
 	handle @internal {
 		respond 404
 	}
