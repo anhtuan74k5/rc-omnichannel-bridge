@@ -106,12 +106,12 @@ test('keyed queue keeps order per key and runs different keys in parallel', asyn
   const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
   const started = Date.now();
-  queue.enqueue('u1', async () => { await delay(80); order.push('u1-first'); });
+  queue.enqueue('u1', async () => { await delay(300); order.push('u1-first'); });
   queue.enqueue('u1', async () => { order.push('u1-second'); });
-  queue.enqueue('u2', async () => { await delay(80); order.push('u2'); });
+  queue.enqueue('u2', async () => { await delay(300); order.push('u2'); });
 
   assert.equal(await queue.idle(2000), true);
-  assert.ok(Date.now() - started < 200, 'keys should not wait for each other');
+  assert.ok(Date.now() - started < 580, 'keys should not wait for each other');
   assert.deepEqual(order.filter((item) => item.startsWith('u1')), ['u1-first', 'u1-second']);
   assert.ok(order.includes('u2'));
   assert.equal(queue.size(), 0);
