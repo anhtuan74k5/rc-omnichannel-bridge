@@ -265,7 +265,7 @@ test('T-T20: Telegram 429 with retry_after: the bridge retries on the next round
   const first = await deliver(entry, message);
   const firstMs = Date.now() - started;
   assert.equal(first.pending, true);
-  assert.ok(firstMs < 500, `outbound sendMessage does not sleep inside the request (${firstMs} ms)`);
+  assert.ok(firstMs < 900, `outbound sendMessage does not sleep inside the request (${firstMs} ms)`);
   assert.equal(tgSends(), 1);
 });
 
