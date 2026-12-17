@@ -1,8 +1,5 @@
 # Rocket.Chat Omnichannel Bridge
 
-The bridge is developed by Nguyễn Lê Anh Tuấn (anhtuan74k5). The optional AI
-auto-reply and document search are mainly by tuan3705.
-
 A Node.js bridge that connects **Telegram** and **Facebook Messenger** to
 **Rocket.Chat Omnichannel** through the Livechat API (`/api/v1/livechat/*`). A
 **Zalo Official Account** channel is included too, tested against a mock only.
@@ -823,3 +820,8 @@ docs/                       Test results, lint baseline
 
 At run time the bridge keeps `mapping.json` or `mapping.db` (plus `mapping.json.tgoffset`) and
 `data/documents/` in the project root, or in the `bridge_data` volume with Docker.
+
+## Contributors
+
+- **Nguyễn Lê Anh Tuấn** ([@anhtuan74k5](https://github.com/anhtuan74k5)): Telegram and Messenger bridge, delivery reliability, deployment and CI.
+- **Dương Anh Tuấn** ([@tuan3705](https://github.com/tuan3705)): AI auto-reply and document search (RAG).
