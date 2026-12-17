@@ -94,8 +94,7 @@ ROCKETCHAT_URL=http://localhost:3000
 
 Messenger needs a public HTTPS URL for its webhook. For local development use a
 tunnel such as ngrok (see [Facebook Messenger](#facebook-messenger)). Telegram
-polling needs no public URL.
-For Telegram without a public URL, set `TELEGRAM_POLLING=true`.
+polling needs no public URL: set `TELEGRAM_POLLING=true`.
 
 ## Run the whole stack with Docker Compose
 
@@ -311,7 +310,7 @@ Cloud RAG setup and test instructions are in [docs/rag.md](docs/rag.md).
 | `REQUEST_BODY_LIMIT` | `2mb` | Body limit for `/documents/upload` only |
 | `DOCUMENT_CHUNK_SIZE` | `1200` | Document chunk size |
 | `DOCUMENT_CHUNK_OVERLAP` | `150` | Overlap between chunks |
-| `DOCUMENT_TOP_K` | `4` | Chunks used to answer a question |
+| `DOCUMENT_TOP_K` | `6` | Chunks used to answer a question |
 | `DOCUMENT_SUMMARY_TOP_K` | `8` | Chunks used for a summary |
 
 The AI only uses `AI_BUSINESS_CONTEXT` and documents uploaded for the same platform
