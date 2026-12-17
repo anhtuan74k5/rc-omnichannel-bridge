@@ -1,5 +1,7 @@
 # Kết quả kiểm thử tự động (ma trận PLAN.md mục 5)
 
+> Bản ghi ngày 24/11/2026, không cập nhật. Kết quả hiện tại xem GitHub Actions.
+
 Chạy bằng `npm test` (node:test): **157 test, 157 pass, 0 fail**. Các bài mới nằm ở
 `test/auto-webhook-security.test.js`, `test/auto-delivery-recovery.test.js`, `test/auto-load.test.js`.
 

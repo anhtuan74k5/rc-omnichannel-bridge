@@ -1,5 +1,7 @@
 # Smoke checklist
 
+> Mẫu checklist để chạy tay, không phải bản ghi kết quả.
+
 | Loại nội dung | Chiều | Kỳ vọng | Kết quả thực tế |
 |---|---|---|---|
 | Text | hai chiều | Unicode và xuống dòng nguyên vẹn | cần người dùng chạy |

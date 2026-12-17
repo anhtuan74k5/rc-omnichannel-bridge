@@ -1,5 +1,7 @@
 # Lint baseline
 
+> Bản ghi ngày 24/11/2026, không cập nhật. Kết quả hiện tại xem GitHub Actions.
+
 Ghi nhận khi thêm ESLint (flat config, `eslint.config.js`). Chưa sửa mã ứng dụng để tránh xung đột với việc tái cấu trúc đang diễn ra.
 
 Kết quả `npm run lint`: **0 error, 9 warning**.

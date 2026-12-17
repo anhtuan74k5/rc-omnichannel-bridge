@@ -30,7 +30,7 @@ Chạy lại script không đổi các secret đã sinh. **Giữ file này**: đ
 
 ```bash
 sudo mkdir -p /opt/rc-bridge && sudo chown "$USER": /opt/rc-bridge
-git clone --branch feat/docker-compose https://github.com/anhtuan74k5/rc-omnichannel-bridge /opt/rc-bridge
+git clone --branch main https://github.com/anhtuan74k5/rc-omnichannel-bridge /opt/rc-bridge
 ```
 
 ```powershell
@@ -138,7 +138,7 @@ git checkout <commit-cũ>
 docker compose --profile proxy up -d --no-build --force-recreate bridge
 ```
 
-Muốn quay lại nhánh sau đó: `git checkout feat/docker-compose`. Nếu dữ liệu cũng hỏng, làm thêm phần Khôi phục.
+Muốn quay lại nhánh sau đó: `git checkout main`. Nếu dữ liệu cũng hỏng, làm thêm phần Khôi phục.
 
 **Server hỏng, quay về chạy trên máy cá nhân** (phương án dự phòng khi demo):
 

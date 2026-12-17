@@ -1,6 +1,7 @@
 # Rocket.Chat Omnichannel Bridge
 
-Cloud RAG setup and test instructions are in [docs/rag.md](docs/rag.md).
+The bridge is developed by Nguyễn Lê Anh Tuấn (anhtuan74k5). The optional AI
+auto-reply and document search are mainly by tuan3705.
 
 A Node.js bridge that connects **Telegram** and **Facebook Messenger** to
 **Rocket.Chat Omnichannel** through the Livechat API (`/api/v1/livechat/*`). A
@@ -97,6 +98,7 @@ ROCKETCHAT_URL=http://localhost:3000
 Messenger needs a public HTTPS URL for its webhook. For local development use a
 tunnel such as ngrok (see [Facebook Messenger](#facebook-messenger)). Telegram
 polling needs no public URL.
+For Telegram without a public URL, set `TELEGRAM_POLLING=true`.
 
 ## Run the whole stack with Docker Compose
 
@@ -132,6 +134,8 @@ flowchart TB
      bridge logs in with (`rc-setup` creates it);
    - `ROCKETCHAT_WEBHOOK_SECRET`: any long random string;
    - the Telegram and/or Facebook tokens.
+
+   For Telegram without a public URL, set `TELEGRAM_POLLING=true`.
 
    > With Docker the bridge **always** logs in with the agent username and password.
    > `ROCKETCHAT_AUTH_TOKEN` / `ROCKETCHAT_USER_ID` are ignored there: a token from
@@ -288,6 +292,8 @@ nothing outside `TELEGRAM_LOCAL_FILES_DIR`.
 Tokens and secrets are never written to the log.
 
 ### AI and documents
+
+Cloud RAG setup and test instructions are in [docs/rag.md](docs/rag.md).
 
 | Variable | Default | Description |
 |---|---|---|
