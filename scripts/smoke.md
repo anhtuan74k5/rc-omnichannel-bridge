@@ -1,19 +1,21 @@
 # Smoke checklist
 
-> A checklist template to run by hand against real Telegram, Messenger and Rocket.Chat.
-> It is not a record of results.
+> A blank checklist template to run by hand against real Telegram, Messenger and Rocket.Chat.
+> It is not a record of results. The results of the real-platform runs on 15–16 Dec 2026
+> are recorded in the project report, not in this file.
+> Copy the table and fill in the last column each time you run it.
 
 | Content | Direction | Expected | Actual result |
 |---|---|---|---|
-| Text | both ways | Unicode and line breaks intact | to be run |
-| Emoji | both ways | 😀 ❤️ 🇻🇳 👨‍👩‍👧 shown correctly | to be run |
-| Image | both ways | image shown, no duplicates | to be run |
-| PDF | both ways | the right file uploads and downloads | to be run |
-| Video | both ways | video plays | to be run |
-| Voice | both ways | voice message plays | to be run |
-| MP3 | both ways | audio plays | to be run |
-| GIF | both ways | GIF shown | to be run |
-| Sticker | both ways | static sticker shown | to be run |
-| 25 MB file | both ways | refused by the configured limit, or delivered intact | to be run |
-| Restart midway | both ways | mapping and retries send nothing twice | to be run |
-| Network loss midway | both ways | retried, then continues, no update lost | to be run |
+| Text | both ways | Unicode and line breaks intact |  |
+| Emoji | both ways | 😀 ❤️ 🇻🇳 👨‍👩‍👧 shown correctly |  |
+| Image | both ways | image shown, no duplicates |  |
+| PDF | both ways | the right file uploads and downloads |  |
+| Video | both ways | video plays |  |
+| Voice | both ways | voice message plays |  |
+| MP3 | both ways | audio plays |  |
+| GIF | both ways | GIF shown |  |
+| Sticker | both ways | static sticker shown |  |
+| 25 MB file | both ways | refused by the configured limit, or delivered intact |  |
+| Restart midway | both ways | mapping and retries send nothing twice |  |
+| Network loss midway | both ways | retried, then continues, no update lost |  |

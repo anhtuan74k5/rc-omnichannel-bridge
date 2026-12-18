@@ -726,9 +726,10 @@ The tests use no repository secrets. Server deployment is documented in
 [deploy/README-deploy.md](deploy/README-deploy.md) but has not been run on a real
 server yet. Code style follows `.editorconfig`: UTF-8, LF, two-space indent.
 
-A manual checklist against real Telegram, Messenger and Rocket.Chat is in
+A blank manual checklist against real Telegram, Messenger and Rocket.Chat is in
 [scripts/smoke.md](scripts/smoke.md). It covers text, emoji, images, PDF, video,
-voice, MP3, GIF, stickers, large files, restarts and network loss.
+voice, MP3, GIF, stickers, large files, restarts and network loss. The results of the
+real-platform runs are in the project report.
 
 ## Troubleshooting
 
@@ -831,7 +832,7 @@ scripts/
   e2e/compose-e2e.js        npm run test:e2e
   fb-check.js               npm run fb:check (checks the Facebook settings in .env without printing secrets)
   restart-bridge.ps1        Restart one local bridge instance (Windows)
-  smoke.md                  Manual test checklist
+  smoke.md                  Manual test checklist (blank template)
 test/                       node:test suites
 docs/                       Cloud RAG guide, automated test results, lint baseline
 ```
