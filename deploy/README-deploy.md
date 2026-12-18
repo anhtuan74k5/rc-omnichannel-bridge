@@ -1,7 +1,8 @@
-# Deploying to an Ubuntu 24.04 VPS (Azure)
+# Deploying to a Linux VPS (Ubuntu 24.04)
 
 > This guide and its scripts are prepared for deployment. They have not been run on a
-> production server yet.
+> real server yet, and no hosting provider has been chosen. The steps work with any
+> provider that offers an Ubuntu 24.04 virtual machine with a public IP address.
 
 Stack: MongoDB, NATS, Rocket.Chat 8.9.0, `rc-setup`, the bridge and Caddy (automatic HTTPS).
 The configuration is in [`docker-compose.yml`](../docker-compose.yml); Caddy's profile is `proxy`.
@@ -11,8 +12,11 @@ In this guide, `<host>` is the VPS domain name, and `<user>` and `<key>` are the
 
 ## 0. Requirements
 
-- A VPS with 2 vCPUs and 4 GB RAM; a DNS record for `<host>` pointing at its public IP.
-- The Azure Network Security Group opens ports 22, 80 and 443 (`ufw` on the machine does not replace the NSG).
+- A VPS running Ubuntu 24.04 with 2 vCPUs and 4 GB RAM; a DNS record for `<host>` pointing at its
+  public IP. `deploy/bootstrap.sh` uses `apt` and Docker's Ubuntu repository, so other
+  distributions need their own setup.
+- If the provider has its own firewall (a security group or similar), open ports 22, 80 and 443
+  there as well; `ufw` on the machine does not replace it.
 
 ## 1. Create the server `.env` (on your computer)
 
@@ -103,7 +107,7 @@ To change the configuration, edit `.env` (or `data/server.env`, then `scp` it ag
 
 ## Backups
 
-Automatic at 03:00 Vietnam time (cron, `/etc/cron.d/rc-bridge-backup`). The 7 newest backups are
+Automatic at 03:00 Vietnam time when the server clock is UTC (cron, `/etc/cron.d/rc-bridge-backup`). The 7 newest backups are
 kept in `/opt/rc-bridge/backups`; the log is `/var/log/rc-bridge-backup.log`. The bridge stops for a
 few seconds during a backup.
 
@@ -149,7 +153,7 @@ docker compose --profile proxy up -d --no-build --force-recreate bridge
 
 To return to the branch afterwards: `git checkout main`. If the data is damaged too, also follow Restoring.
 
-**The server is down: run on your own computer instead** (fallback for a demo):
+**If the server is down, run on your own computer instead** (fallback for a demo):
 
 1. On the VPS: `docker compose stop bridge` (required, so Telegram has only one receiver).
 2. On your computer: start Rocket.Chat with Docker, run the bridge with `npm run dev`, and start ngrok with a fixed domain.
