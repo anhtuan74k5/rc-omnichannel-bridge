@@ -678,7 +678,7 @@ Telegram always goes to the agent; with the AI on, readable documents are indexe
 
 ```bash
 npm test         # node:test
-npm run lint     # ESLint; fails only on errors (current warnings: docs/lint-baseline.md)
+npm run lint     # ESLint; fails only on errors (setup and first baseline: docs/lint-baseline.md)
 npm run test:e2e # needs Docker: the whole Compose stack against mocked platforms
 ```
 
@@ -814,7 +814,7 @@ scripts/
   restart-bridge.ps1        Restart one local bridge instance (Windows)
   smoke.md                  Manual test checklist
 test/                       node:test suites
-docs/                       Test results, lint baseline
+docs/                       Cloud RAG guide, automated test results, lint baseline
 ```
 
 At run time the bridge keeps `mapping.json` or `mapping.db` (plus `mapping.json.tgoffset`) and

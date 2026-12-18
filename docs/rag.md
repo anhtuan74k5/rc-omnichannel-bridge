@@ -11,8 +11,8 @@ the active document for the current Rocket.Chat room. Follow-ups such as “this
 or “page 2” use that room's selection. A new room starts with no active document.
 The same Telegram user can still choose an earlier private document by filename,
 type `/files` (or `/docs`) to list their uploaded private documents and see
-which one is currently selected in the room, or type `/delete <filename>` to
-delete one of their own private documents.
+which one is currently selected in the room, or type `/delete <filename>`
+(or `/del <filename>`) to delete one of their own private documents.
 
 ## Provisioning
 
@@ -97,12 +97,23 @@ support and RAG queries are not intercepted.
    require `FB_APP_SECRET` when cloud RAG is on. Set `ADMIN_API_KEY` for
    document management on the private bridge endpoint.
 
-Start the bridge. Set `ROCKETCHAT_URL` to the WeTeams dev workspace when running
-with Node. The bundled Compose stack uses its own Rocket.Chat.
+Start the bridge. When running with Node, set `ROCKETCHAT_URL` to your Rocket.Chat
+server. The bundled Docker Compose stack runs its own Rocket.Chat.
 
 ```powershell
 npm start
 ```
+
+### Other settings
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `RAG_NAMESPACE` | `default` | Separates documents of different environments in one database |
+| `RAG_STORAGE_BUCKET` | `rag-files` | Private Supabase Storage bucket for original files |
+| `RAG_MAX_FILE_BYTES` | `12582912` (12 MB) | Largest accepted file; capped at 25 MB |
+| `RAG_MAX_DOCUMENTS_PER_OWNER` | `50` | Private documents one Telegram user can keep |
+| `RAG_SHOW_SOURCES` | `focused` | Source file bullets under answers: `focused`, `all` or `none` |
+| `RAG_EMBEDDING_ALLOW_HTTP` | `false` | Allow plain HTTP to another private embedding host |
 
 ## Document lifecycle
 

@@ -27,3 +27,6 @@ guide.md
 
 # Server backups (deploy/bootstrap.sh)
 backups/
+
+# Demo notes are kept locally only
+docs/demo-*
