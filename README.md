@@ -722,9 +722,9 @@ CI/CD (`.github/workflows/ci.yml`):
 | `e2e` | after `test` | builds the image and runs `npm run test:e2e` |
 | `publish` | `main` and `v*` tags, after both pass | pushes the image to `ghcr.io/<owner>/rc-omnichannel-bridge` |
 
-The tests use no repository secrets. Server deployment is documented in
-[deploy/README-deploy.md](deploy/README-deploy.md) but has not been run on a real
-server yet. Code style follows `.editorconfig`: UTF-8, LF, two-space indent.
+The tests use no repository secrets. The planned deployment to a Linux VPS is
+described in [deploy/README-deploy.md](deploy/README-deploy.md). Code style follows
+`.editorconfig`: UTF-8, LF, two-space indent.
 
 A blank manual checklist against real Telegram, Messenger and Rocket.Chat is in
 [scripts/smoke.md](scripts/smoke.md). It covers text, emoji, images, PDF, video,

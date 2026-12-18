@@ -1,8 +1,7 @@
-# Deploying to a Linux VPS (Ubuntu 24.04)
+# Deploying to a Linux VPS
 
-> This guide and its scripts are prepared for deployment. They have not been run on a
-> real server yet, and no hosting provider has been chosen. The steps work with any
-> provider that offers an Ubuntu 24.04 virtual machine with a public IP address.
+> This guide describes the planned deployment of the stack to a Linux virtual private
+> server (VPS), for example one running Ubuntu 24.04 with a public IP address.
 
 Stack: MongoDB, NATS, Rocket.Chat 8.9.0, `rc-setup`, the bridge and Caddy (automatic HTTPS).
 The configuration is in [`docker-compose.yml`](../docker-compose.yml); Caddy's profile is `proxy`.
