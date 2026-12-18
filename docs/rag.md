@@ -5,7 +5,7 @@ stores their ownership, indexing state, page references, text chunks and embeddi
 One environment uses one `RAG_NAMESPACE`. Shared documents can be searched by
 Telegram, Messenger and Zalo in that namespace. Private document uploads and
 queries are enabled for direct Telegram chats and scoped by bot ID and chat ID.
-The bridge validates authorization before it retrieves excerpts for DeepSeek.
+The bridge validates authorization before it retrieves excerpts for the chat model (`AI_MODEL`).
 In a private Telegram chat, a file upload or an explicit choice by filename sets
 the active document for the current Rocket.Chat room. Follow-ups such as “this file”
 or “page 2” use that room's selection. A new room starts with no active document.
@@ -20,7 +20,8 @@ which one is currently selected in the room, or type `/delete <filename>`
    bucket called `rag-files`. Set its upload limit to at least the bridge's
    chosen `RAG_MAX_FILE_BYTES`. Obtain a server-only Supabase secret key and
    save it to the bridge's secret store or local `.env`.
-2. Obtain a PostgreSQL connection for the schema owner. Use Direct or Session
+2. Obtain a PostgreSQL 15 or newer connection for the schema owner (migration 003
+   uses `UNIQUE NULLS NOT DISTINCT`). Use Direct or Session
    pooler, since migrations use a session advisory lock. Configure certificate
    verification with `sslmode=verify-full` and the provider's CA when needed.
    Verify the allowed database connections in the target environment.
@@ -40,7 +41,7 @@ npm run rag:migrate
    the embedding service URL and model in `.env`. Set
    `RAG_EMBEDDING_API_KEY` if the endpoint needs authentication. Use the same
    embedding model for questions and documents. Use separate credentials for
-   `AI_*`, which control DeepSeek or the configured chat model. Keep
+   `AI_*`, which control the chat model (for example DeepSeek, as in `.env.example`). Keep
    `RAG_MIGRATION_DATABASE_URL` out of the deployed bridge environment.
 
 ### Embedding with Ollama (`bge-m3`)

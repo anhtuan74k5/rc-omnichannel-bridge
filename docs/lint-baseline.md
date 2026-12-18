@@ -20,8 +20,8 @@ latest run on the
   `prefer-const` and `no-useless-assignment` at `warn`.
 - `no-unused-vars` ignores names that start with `_` (arguments, variables and
   caught errors), so an intentionally unused value is written as `_name`.
-- `no-useless-assignment` is `error` in ESLint 10's recommended set. It is lowered
-  to `warn` so the existing hits do not fail CI.
+- `no-useless-assignment` is `error` in ESLint 10's recommended set. It was lowered
+  to `warn` so the hits found in the baseline did not fail CI; they are now fixed.
 - CI runs `npm run lint` before `npm test` on Node 22 and 24. Lint fails the build
   only on errors; warnings are reported but do not fail it.
 

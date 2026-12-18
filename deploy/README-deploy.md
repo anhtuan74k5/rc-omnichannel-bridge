@@ -45,7 +45,7 @@ scp -i <key> data/server.env <user>@<host>:/opt/rc-bridge/.env
 scp -i <key> deploy/bootstrap.sh deploy/README-deploy.md <user>@<host>:/opt/rc-bridge/deploy/
 ```
 
-(The second `scp` is only needed when these files are not yet committed to the branch.)
+(The second `scp` is only needed if your local copies of these files differ from the branch you cloned.)
 
 ## 3. Prepare the machine and start
 
@@ -74,12 +74,12 @@ Rocket.Chat takes a few minutes on the first start. After that, `https://<host>`
 ## 4. Connect the platforms
 
 - **Telegram:** keep `TELEGRAM_POLLING=true` (already set); nothing else to do.
-  The main README does not require a webhook in production, and polling has fewer moving parts.
+  Polling needs no public URL or webhook secret, so it has fewer moving parts on a server.
 - **Messenger:** in Meta for Developers → Messenger → Webhooks, set the Callback URL to
   `https://<host>/webhook/facebook` and the Verify token to `FB_VERIFY_TOKEN`. Check that the
   Page is still subscribed to the `messages` field.
 - **Omnichannel webhook:** `rc-setup` sets the URL `http://bridge:3001/webhook/rocketchat` and its
-  secret. Check it under Administration → Settings → Omnichannel → Webhooks; no manual entry is needed if it is correct.
+  secret. Check it under Omnichannel → Webhooks (or Administration → Settings → Omnichannel → CRM Integration); no manual entry is needed if it is correct.
 - **Agent:** sign in to `https://<host>` with the agent account and set the status to online and
   **Available**. With no agent online, Rocket.Chat refuses to open new rooms.
 
@@ -152,7 +152,8 @@ To return to the branch afterwards: `git checkout main`. If the data is damaged 
 **The server is down: run on your own computer instead** (fallback for a demo):
 
 1. On the VPS: `docker compose stop bridge` (required, so Telegram has only one receiver).
-2. On your computer: start the local Docker stack, `npm run dev` and ngrok with a fixed domain.
+2. On your computer: start Rocket.Chat with Docker, run the bridge with `npm run dev`, and start ngrok with a fixed domain.
+   Set `FB_APP_SECRET` (and `TELEGRAM_WEBHOOK_SECRET` if Telegram uses a webhook) before the tunnel is public.
 3. In the Meta dashboard, set the Callback URL back to `https://<ngrok-domain>/webhook/facebook`.
 
 ## Stopping

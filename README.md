@@ -441,7 +441,9 @@ settings in `.env` without printing any secret.
 
 - With `FB_APP_SECRET` set, every `POST /webhook/facebook` must carry a valid
   `X-Hub-Signature-256` (HMAC-SHA256 of the raw body). Requests without one, or
-  with a wrong one, get `401`. Without the secret the bridge logs a startup warning.
+  with a wrong one, get `401`. Without the secret the bridge logs a startup warning
+  and accepts unsigned requests, so always set it when the webhook is public. With
+  Cloud RAG enabled and no secret, the webhook answers `503`.
 - The bridge answers `200` straight after the signature check, then works from a
   queue. Meta waits only about 20 seconds, so a slow AI or Rocket.Chat never makes
   Meta resend.
@@ -466,8 +468,8 @@ Rocket.Chat can push every agent message to the bridge instead of waiting for po
 
 1. Set `ROCKETCHAT_WEBHOOK_SECRET` in `.env` and restart the bridge. Without it,
    `POST /webhook/rocketchat` answers `503`.
-2. In Rocket.Chat (Administration → Omnichannel → Webhooks, also called CRM
-   Integration) set:
+2. In Rocket.Chat (Omnichannel → Webhooks, or Administration → Settings →
+   Omnichannel → CRM Integration) set:
    - **Webhook URL:** `http://host.docker.internal:<PORT>/webhook/rocketchat` when
      Rocket.Chat runs in Docker and the bridge runs with `npm start`, or
      `http://bridge:3001/webhook/rocketchat` with Docker Compose (`rc-setup` sets it);
@@ -824,7 +826,7 @@ src/
 scripts/
   rc-bootstrap.js           rc-setup: prepares a fresh Rocket.Chat
   rag-migrate.js            npm run rag:migrate (PostgreSQL/pgvector schema migrations)
-  demo-check.js             npm run demo:check (pre-demo read-only health check)
+  demo-check.js             npm run demo:check (read-only health check of a running setup)
   e2e/mock-platforms.js     Mock Graph, Telegram and Zalo APIs with fault injection
   e2e/compose-e2e.js        npm run test:e2e
   fb-check.js               npm run fb:check (checks the Facebook settings in .env without printing secrets)
