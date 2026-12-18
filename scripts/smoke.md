@@ -1,19 +1,19 @@
 # Smoke checklist
 
-> Mẫu checklist để chạy tay, không phải bản ghi kết quả.
+> A checklist template to run by hand against real Telegram, Messenger and Rocket.Chat.
+> It is not a record of results.
 
-| Loại nội dung | Chiều | Kỳ vọng | Kết quả thực tế |
+| Content | Direction | Expected | Actual result |
 |---|---|---|---|
-| Text | hai chiều | Unicode và xuống dòng nguyên vẹn | cần người dùng chạy |
-| Emoji | hai chiều | 😀 ❤️ 🇻🇳 👨‍👩‍👧 không lỗi | cần người dùng chạy |
-| Ảnh | hai chiều | ảnh hiển thị, không trùng | cần người dùng chạy |
-| PDF | hai chiều | tải lên/tải xuống đúng file | cần người dùng chạy |
-| Video | hai chiều | video phát được | cần người dùng chạy |
-| Voice | hai chiều | voice nghe được | cần người dùng chạy |
-| MP3 | hai chiều | audio phát được | cần người dùng chạy |
-| GIF | hai chiều | GIF hiển thị | cần người dùng chạy |
-| Sticker | hai chiều | sticker tĩnh hiển thị | cần người dùng chạy |
-| File 25MB | hai chiều | bị từ chối theo giới hạn cấu hình hoặc truyền đúng | cần người dùng chạy |
-| Restart giữa chừng | hai chiều | mapping/retry không gửi trùng | cần người dùng chạy |
-| Mất mạng giữa chừng | hai chiều | retry rồi tiếp tục, không mất update | cần người dùng chạy |
-
+| Text | both ways | Unicode and line breaks intact | to be run |
+| Emoji | both ways | 😀 ❤️ 🇻🇳 👨‍👩‍👧 shown correctly | to be run |
+| Image | both ways | image shown, no duplicates | to be run |
+| PDF | both ways | the right file uploads and downloads | to be run |
+| Video | both ways | video plays | to be run |
+| Voice | both ways | voice message plays | to be run |
+| MP3 | both ways | audio plays | to be run |
+| GIF | both ways | GIF shown | to be run |
+| Sticker | both ways | static sticker shown | to be run |
+| 25 MB file | both ways | refused by the configured limit, or delivered intact | to be run |
+| Restart midway | both ways | mapping and retries send nothing twice | to be run |
+| Network loss midway | both ways | retried, then continues, no update lost | to be run |

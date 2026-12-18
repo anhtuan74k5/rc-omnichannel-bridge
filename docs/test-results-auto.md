@@ -8,9 +8,18 @@ Results of the automated tests for the reliability, security and load cases
 - `test/auto-load.test.js`: T-P01, T-P02
 
 They run as part of `npm test` (`node:test`), locally and in CI on Node 22 and 24.
-The results and timings below were recorded on **24 Nov 2026**, when the whole
-suite had 157 tests, all passing. The suite has grown since; for the current test
-count and result, see the latest GitHub Actions run.
+
+## Current result
+
+On 18 Dec 2026 (CI run #46 on PR #4, commit `7edfe10`) the whole suite had
+**325 tests: 324 passed, 1 skipped, 0 failed**, on both Node 22 and 24, and the
+`e2e` job passed. The skipped test is `test/rag.test.js`, which needs
+`RAG_TEST_DATABASE_URL` (a disposable PostgreSQL database with pgvector). For later
+results, see the latest GitHub Actions run.
+
+The table below is the detailed run of the T-xxx cases recorded on **24 Nov 2026**,
+when the whole suite had 157 tests, all passing. The case-by-case results and the
+timings come from that run.
 
 ## Test conditions
 

@@ -1,8 +1,13 @@
 # Lint baseline
 
-How linting is set up in this repository, and the baseline recorded when ESLint
-was added. For the current result, see the `npm run lint` step of the latest
-GitHub Actions run (`.github/workflows/ci.yml`).
+How linting is set up in this repository, the baseline recorded when ESLint was
+added, and the latest result.
+
+## Current result
+
+On 18 Dec 2026 (CI run #46 on PR #4, commit `7edfe10`) `npm run lint` reported
+**0 errors and 0 warnings**. For later results, see the `npm run lint` step of the
+latest GitHub Actions run (`.github/workflows/ci.yml`).
 
 ## Setup
 
@@ -35,8 +40,9 @@ is not kept here.
 
 ## Next steps
 
-Fix the remaining warnings, then raise the rules to `error` or run
-`eslint --max-warnings 0` in CI.
+The baseline warnings have all been fixed. A next step is to keep it that way by
+running `eslint --max-warnings 0` in CI, or by raising the rules to `error`.
+CI does not do this yet.
 
 ## Decisions
 

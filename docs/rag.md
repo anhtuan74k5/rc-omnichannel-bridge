@@ -86,8 +86,11 @@ On CPU machines, you can tune `RAG_EMBEDDING_BATCH_SIZE` (default `16`),
 `POST /documents/:id/reindex` for existing documents afterwards.
 
 Short-term conversation memory (`AI_HISTORY_MAX_TURNS`, default `20`, and
-`AI_HISTORY_TTL_MINUTES`, default `30`) keeps recent turns in memory for follow-up
-questions and clears automatically on `/clear`, `/bot`, handoff, or agent takeover.
+`AI_HISTORY_TTL_MINUTES`, default `30`) keeps recent turns for follow-up questions.
+With `MAPPING_STORE=sqlite` (the Docker Compose default) the turns are also saved to
+`mapping-history.db`, so they survive a restart; `AI_HISTORY_STORE=memory` keeps them
+in memory only. The history clears automatically on `/clear`, `/bot`, handoff, room
+close, or agent takeover.
 Public weather/Wikipedia lookup is disabled by default (`AI_LIVE_LOOKUP=false`) so
 support and RAG queries are not intercepted.
 

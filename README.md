@@ -215,6 +215,9 @@ All settings come from environment variables, usually from `.env`.
 | `ROCKETCHAT_WEBHOOK_SECRET` | No | Enables `POST /webhook/rocketchat`; must match Rocket.Chat |
 | `ROCKETCHAT_WEBHOOK_SILENCE_MS` | No | Webhook silent this long = considered down, default `300000` |
 | `ROCKETCHAT_WEBHOOK_FALLBACK_POLL_MS` | No | Polling interval while the webhook is alive, default `60000` |
+| `ROCKETCHAT_STARTUP_RETRIES` | No | Agent login attempts at startup while Rocket.Chat is not ready yet, default `15`; a wrong password stops at once |
+| `ROCKETCHAT_STARTUP_RETRY_DELAY_MS` | No | Pause between those attempts, default `3000` |
+| `RC_ROOT_URL` | No | Rocket.Chat address for the link in `/admin/documents`; defaults to `ROCKETCHAT_URL` (`http://localhost:3000` when that is the internal Docker name) |
 
 When both `ROCKETCHAT_AUTH_TOKEN` and `ROCKETCHAT_USER_ID` are set (outside Docker),
 the token is used instead of the username and password.
@@ -283,7 +286,7 @@ nothing outside `TELEGRAM_LOCAL_FILES_DIR`.
 | `FB_APP_SECRET` | Recommended | App Secret; verifies `X-Hub-Signature-256` |
 | `FB_MAX_MEDIA_BYTES` | No | Attachment size limit, default 25 MB (the Messenger limit) |
 | `FB_HUMAN_AGENT_TAG` | No | `true` retries late replies with the `HUMAN_AGENT` tag (see below) |
-| `FB_PAGE_ID` | No | Not used by the code |
+| `FB_PAGE_ID` | No | Used only by `npm run fb:check` and `npm run demo:check` to confirm the token belongs to this Page |
 
 Tokens and secrets are never written to the log.
 
@@ -304,8 +307,10 @@ Cloud RAG setup and test instructions are in [docs/rag.md](docs/rag.md).
 | `AI_JSON_MODE` | `true` | Ask for a JSON answer (`response_format`); retried without it if the provider rejects it |
 | `AI_MAX_TOKENS` | `4096` | Longest answer the model may produce; `0` keeps the provider's default |
 | `AI_LIVE_LOOKUP` | `false` | Opt-in public weather/Wikipedia lookup; off by default so support/RAG queries are not intercepted |
-| `AI_HISTORY_MAX_TURNS` | `20` | Short-term in-memory conversation turns (`user`+`assistant`) kept per customer for follow-ups; `0` disables |
+| `AI_HISTORY_MAX_TURNS` | `20` | Short-term conversation turns (`user`+`assistant`) kept per customer for follow-ups, at most `40`; `0` disables |
 | `AI_HISTORY_TTL_MINUTES` | `30` | Idle minutes before short-term AI conversation history expires |
+| `AI_HISTORY_STORE` | empty | Where that history is kept: saved to SQLite when `MAPPING_STORE=sqlite` (so it survives a restart), otherwise in memory. `memory` forces memory, `sqlite` forces SQLite |
+| `AI_HISTORY_DB` | `mapping-history.db` next to `mapping.db` | SQLite file for the AI history; setting it turns SQLite on |
 | `ADMIN_API_KEY` | empty | Bearer key for `/documents` and `/admin/documents`; empty disables document endpoints (`503`) |
 | `REQUEST_BODY_LIMIT` | `2mb` | Body limit for `/documents/upload` only |
 | `DOCUMENT_CHUNK_SIZE` | `1200` | Document chunk size |
@@ -313,9 +318,10 @@ Cloud RAG setup and test instructions are in [docs/rag.md](docs/rag.md).
 | `DOCUMENT_TOP_K` | `6` | Chunks used to answer a question |
 | `DOCUMENT_SUMMARY_TOP_K` | `8` | Chunks used for a summary |
 
-The AI only uses `AI_BUSINESS_CONTEXT` and documents uploaded for the same platform
-and user. When that is not enough it hands the conversation to an agent instead of
-guessing. Documents are matched by keywords, not by meaning.
+The AI only uses `AI_BUSINESS_CONTEXT`, documents uploaded for the same platform and
+user and, with Cloud RAG, the shared company documents. When that is not enough it hands the conversation to an agent instead of
+guessing. Without Cloud RAG, documents are matched by keywords, not by meaning;
+with Cloud RAG (`RAG_ENABLED=true`) they are searched by keywords and meaning.
 
 ### Runtime
 
@@ -689,7 +695,13 @@ The tests cover:
 - webhook signatures, the per-customer queue and dedupe;
 - the polling scheduler, the Rocket.Chat webhook, and closed-room recovery;
 - delivery error classification, the 24-hour window and the `HUMAN_AGENT` retry;
-- the Telegram offset.
+- the Telegram offset;
+- AI replies, conversation memory (in memory and SQLite), Cloud RAG retrieval and
+  indexing, the `/admin/documents` page and `npm run demo:check`.
+
+On 18 Dec 2026 (CI on PR #4, commit `7edfe10`) the suite had 325 tests: 324 passed,
+1 skipped and 0 failed. The skipped one is `test/rag.test.js`, which needs
+`RAG_TEST_DATABASE_URL` (a disposable PostgreSQL database with pgvector).
 
 Many of them run against `scripts/e2e/mock-platforms.js`.
 
@@ -774,7 +786,7 @@ src/
   server.js                 start(): startup checks, polling loops, graceful shutdown
   runtime.js                Shared singletons: queues, rate limiter, scheduler, rcWebhook
   auth.js                   authorizeAdmin (ADMIN_API_KEY)
-  routes/                   facebook, telegram, zalo, rocketchat, health, documents
+  routes/                   facebook, telegram, zalo, rocketchat, health, documents, adminDocuments
   inbound/                  Customer -> Rocket.Chat
     forwardToRocketChat.js    AI auto-reply, rate limit, send to the room
     rocketchatRoom.js         Create or reuse the visitor and room
@@ -817,7 +829,8 @@ test/                       node:test suites
 docs/                       Cloud RAG guide, automated test results, lint baseline
 ```
 
-At run time the bridge keeps `mapping.json` or `mapping.db` (plus `mapping.json.tgoffset`) and
+At run time the bridge keeps `mapping.json` or `mapping.db` (plus `mapping.json.tgoffset`, and
+`mapping-history.db` for the AI history when SQLite is on) and
 `data/documents/` in the project root, or in the `bridge_data` volume with Docker.
 
 ## Contributors
