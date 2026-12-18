@@ -1,5 +1,8 @@
 # Deploying to an Ubuntu 24.04 VPS (Azure)
 
+> This guide and its scripts are prepared for deployment. They have not been run on a
+> production server yet.
+
 Stack: MongoDB, NATS, Rocket.Chat 8.9.0, `rc-setup`, the bridge and Caddy (automatic HTTPS).
 The configuration is in [`docker-compose.yml`](../docker-compose.yml); Caddy's profile is `proxy`.
 
