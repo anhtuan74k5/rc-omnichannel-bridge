@@ -703,8 +703,8 @@ The tests cover:
 - AI replies, conversation memory (in memory and SQLite), Cloud RAG retrieval and
   indexing, the `/admin/documents` page and `npm run demo:check`.
 
-On 18 Dec 2026 (CI on PR #4, commit `7edfe10`) the suite had 325 tests: 324 passed,
-1 skipped and 0 failed. The skipped one is `test/rag.test.js`, which needs
+On 18 Dec 2026, in GitHub Actions CI on Node 22 and 24, the suite had 325 tests:
+324 passed, 1 skipped and 0 failed. The skipped one is `test/rag.test.js`, which needs
 `RAG_TEST_DATABASE_URL` (a disposable PostgreSQL database with pgvector).
 
 Many of them run against `scripts/e2e/mock-platforms.js`.

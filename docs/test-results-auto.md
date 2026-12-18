@@ -11,11 +11,12 @@ They run as part of `npm test` (`node:test`), locally and in CI on Node 22 and 2
 
 ## Current result
 
-On 18 Dec 2026 (CI run #46 on PR #4, commit `7edfe10`) the whole suite had
+On 18 Dec 2026, in GitHub Actions CI, the whole suite had
 **325 tests: 324 passed, 1 skipped, 0 failed**, on both Node 22 and 24, and the
 `e2e` job passed. The skipped test is `test/rag.test.js`, which needs
 `RAG_TEST_DATABASE_URL` (a disposable PostgreSQL database with pgvector). For later
-results, see the latest GitHub Actions run.
+results, see the latest run on the
+[Actions page](https://github.com/anhtuan74k5/rc-omnichannel-bridge/actions).
 
 The table below is the detailed run of the T-xxx cases recorded on **24 Nov 2026**,
 when the whole suite had 157 tests, all passing. The case-by-case results and the

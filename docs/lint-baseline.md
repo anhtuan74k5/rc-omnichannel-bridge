@@ -5,13 +5,17 @@ added, and the latest result.
 
 ## Current result
 
-On 18 Dec 2026 (CI run #46 on PR #4, commit `7edfe10`) `npm run lint` reported
+On 18 Dec 2026, in GitHub Actions CI on Node 22 and 24, `npm run lint` reported
 **0 errors and 0 warnings**. For later results, see the `npm run lint` step of the
-latest GitHub Actions run (`.github/workflows/ci.yml`).
+latest run on the
+[Actions page](https://github.com/anhtuan74k5/rc-omnichannel-bridge/actions)
+(workflow `.github/workflows/ci.yml`).
 
 ## Setup
 
-- `npm run lint` runs ESLint 10 with the flat config in `eslint.config.js`.
+- `npm run lint` runs ESLint 10 with the flat config in `eslint.config.js`, on the
+  tracked code only: `index.js`, `eslint.config.js`, `deploy/`, `scripts/`, `src/`
+  and `test/`.
 - Rules: the ESLint `recommended` set, plus `no-unused-vars`, `eqeqeq`, `no-var`,
   `prefer-const` and `no-useless-assignment` at `warn`.
 - `no-unused-vars` ignores names that start with `_` (arguments, variables and

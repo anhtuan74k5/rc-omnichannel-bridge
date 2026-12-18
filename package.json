@@ -12,7 +12,7 @@
     "fb:check": "node scripts/fb-check.js",
     "rag:migrate": "node scripts/rag-migrate.js",
     "demo:check": "node scripts/demo-check.js",
-    "lint": "eslint ."
+    "lint": "eslint index.js eslint.config.js deploy scripts src test"
   },
   "keywords": [
     "rocketchat",
