@@ -1,12 +1,12 @@
 /**
- * Kiểm tra trước khi demo trên laptop Windows. Chỉ đọc, không đổi gì, không in
- * giá trị bí mật.
+ * Pre-demo check for a Windows laptop. Read-only: it changes nothing and never
+ * prints secret values.
  *   npm run demo:check
  *
- * Đọc .env của dự án (hoặc file trong DOTENV_CONFIG_PATH). Biến tuỳ chọn:
- *   DEMO_PUBLIC_URL  địa chỉ ngrok cố định, ví dụ https://ten-cua-ban.ngrok-free.app
- *   DEMO_DATE        ngày demo YYYY-MM-DD; token Facebook phải còn hạn qua ngày này
- * Mã thoát: 1 khi có mục FAIL, ngược lại 0.
+ * Reads the project's .env (or the file in DOTENV_CONFIG_PATH). Optional variables:
+ *   DEMO_PUBLIC_URL  fixed ngrok address, for example https://your-name.ngrok-free.app
+ *   DEMO_DATE        demo date YYYY-MM-DD; the Facebook token must stay valid past this day
+ * Exit code: 1 when any check is FAIL, otherwise 0.
  */
 'use strict';
 
@@ -31,12 +31,12 @@ const originOf = (value) => {
     return '';
   }
 };
-const dateVi = (ms) => new Date(ms).toLocaleDateString('vi-VN');
+const formatDate = (ms) => new Date(ms).toISOString().slice(0, 10);
 
 function ago(ms, now) {
-  if (!ms) return 'chưa lần nào';
+  if (!ms) return 'never';
   const seconds = Math.max(0, Math.round((now - ms) / 1000));
-  return seconds < 120 ? `${seconds} giây trước` : `${Math.round(seconds / 60)} phút trước`;
+  return seconds < 120 ? `${seconds} s ago` : `${Math.round(seconds / 60)} min ago`;
 }
 
 // ---------------------------------------------------------------- Docker
@@ -64,12 +64,12 @@ function evaluateContainers(containers) {
     const found = containers.filter((c) => matches(imageName(c.image)));
     const running = found.find((c) => c.state === 'running');
     if (!running) {
-      return fail(name, found.length ? `container đang dừng (${found[0].name})` : 'không thấy container',
-        'Mở Docker Desktop rồi chạy `docker compose start` trong thư mục chứa stack Rocket.Chat.');
+      return fail(name, found.length ? `container is stopped (${found[0].name})` : 'container not found',
+        'Open Docker Desktop, then run `docker compose start` in the Rocket.Chat stack folder.');
     }
     const detail = `${running.name} - ${running.status}`;
     if (/unhealthy|starting/i.test(running.status || '')) {
-      return warn(name, detail, 'Đợi 1-3 phút rồi chạy lại.');
+      return warn(name, detail, 'Wait 1-3 minutes and run again.');
     }
     return ok(name, detail);
   });
@@ -117,7 +117,7 @@ function isBridgeCommand(commandLine) {
  * have no bridge process above them.
  */
 function evaluateBridgeProcesses({ processes = [], listeners = [], port, containers = [] }) {
-  const name = 'Đúng một tiến trình bridge';
+  const name = 'Exactly one bridge process';
   const byPid = new Map(processes.map((p) => [p.pid, p]));
   const bridge = new Set(processes.filter((p) => isBridgeCommand(p.commandLine)).map((p) => p.pid));
   const rootOf = (pid) => {
@@ -130,29 +130,29 @@ function evaluateBridgeProcesses({ processes = [], listeners = [], port, contain
     return root;
   };
   const roots = [...new Set([...bridge].map(rootOf))];
-  const restart = 'Tắt mọi cửa sổ đang chạy bridge, rồi mở đúng một cửa sổ và chạy `npm run dev` (hoặc chạy duy nhất 1 container Docker).';
+  const restart = 'Close every window running the bridge, then open one window and run `npm run dev` (or run a single Docker container).';
   const docker = bridgeContainers(containers);
   if (docker.length > 1) {
-    return fail(name, `thấy ${docker.length} container bridge đang chạy (${docker.map((c) => c.name).join(', ')})`,
-      'Dừng bớt để chỉ còn đúng 1 container bridge.');
+    return fail(name, `${docker.length} bridge containers are running (${docker.map((c) => c.name).join(', ')})`,
+      'Stop the extra ones so only one bridge container is left.');
   }
   if (docker.length === 1 && roots.length > 0) {
-    return fail(name, `bridge đang chạy cả trên máy (PID ${roots.join(', ')}) lẫn trong Docker (${docker[0].name})`,
-      `Tắt bản \`npm run dev\` trên máy hoặc chạy \`docker stop ${docker[0].name}\` để tránh trùng tin.`);
+    return fail(name, `the bridge runs both on this machine (PID ${roots.join(', ')}) and in Docker (${docker[0].name})`,
+      `Stop the local \`npm run dev\` or run \`docker stop ${docker[0].name}\` to avoid duplicate messages.`);
   }
   if (docker.length === 1) {
     const status = docker[0].status || 'running';
     if (/unhealthy|starting/i.test(status)) {
-      return warn(name, `container Docker ${docker[0].name} (${status}), cổng ${port}`, 'Đợi container bridge healthy rồi chạy lại.');
+      return warn(name, `Docker container ${docker[0].name} (${status}), port ${port}`, 'Wait until the bridge container is healthy and run again.');
     }
-    return ok(name, `một bản trong Docker (${docker[0].name}), cổng ${port}`);
+    return ok(name, `one copy in Docker (${docker[0].name}), port ${port}`);
   }
-  if (roots.length > 1) return fail(name, `thấy ${roots.length} bản bridge (PID ${roots.join(', ')})`, restart);
-  if (!listeners.length) return fail(name, `không tiến trình nào đang nghe cổng ${port}`, 'Chạy `npm run dev` hoặc `docker compose up -d`.');
+  if (roots.length > 1) return fail(name, `${roots.length} bridge copies found (PID ${roots.join(', ')})`, restart);
+  if (!listeners.length) return fail(name, `no process is listening on port ${port}`, 'Run `npm run dev` or `docker compose up -d`.');
   if (!roots.length || !listeners.every((pid) => rootOf(pid) === roots[0])) {
-    return fail(name, `cổng ${port} do tiến trình khác giữ (PID ${listeners.join(', ')})`, restart);
+    return fail(name, `port ${port} is held by another process (PID ${listeners.join(', ')})`, restart);
   }
-  return ok(name, `một bản, PID ${listeners.join(', ')} nghe cổng ${port}`);
+  return ok(name, `one copy, PID ${listeners.join(', ')} listening on port ${port}`);
 }
 
 // ---------------------------------------------------------------- HTTP checks
@@ -175,60 +175,60 @@ function isBridgeHealth(health) {
 function evaluateHealth(health, { now, telegramPolling, hasTelegram }) {
   const name = 'Bridge /health';
   if (!isBridgeHealth(health)) {
-    return fail(name, 'bridge không trả lời đúng /health (chưa chạy hoặc đang gọi nhầm cổng)',
-      'Kiểm tra `docker compose ps` (cổng BRIDGE_HOST_PORT, mặc định 3001) hoặc cửa sổ `npm run dev`.');
+    return fail(name, 'the bridge does not answer /health correctly (not running, or the wrong port)',
+      'Check `docker compose ps` (port BRIDGE_HOST_PORT, default 3001) or the `npm run dev` window.');
   }
   const rejected = Object.entries(health.credentialsRejectedAt || {}).filter(([, at]) => at).map(([p]) => p);
   const detail = [
-    `phòng đang mở=${health.activeRooms}`,
-    `chạy ${Math.round((health.uptimeSeconds || 0) / 60)} phút`,
-    `hàng đợi Facebook=${health.facebookQueueDepth}`,
+    `open rooms=${health.activeRooms}`,
+    `up ${Math.round((health.uptimeSeconds || 0) / 60)} min`,
+    `Facebook queue=${health.facebookQueueDepth}`,
     `Rocket.Chat 429=${health.rocketChat429}`,
-    `khách bị giới hạn=${health.customerRateLimited}`,
+    `rate-limited customers=${health.customerRateLimited}`,
     `poll agent ${ago(health.lastAgentPollAt, now)}`,
     ...(telegramPolling ? [`poll Telegram ${ago(health.lastTelegramPollAt, now)}`] : []),
   ].join(', ');
   if (rejected.length) {
-    return fail(name, `${detail}; token bị từ chối: ${rejected.join(', ')}`,
-      'Thay token trong .env rồi khởi động lại bridge.');
+    return fail(name, `${detail}; token rejected: ${rejected.join(', ')}`,
+      'Replace the token in .env and restart the bridge.');
   }
   if (telegramPolling && hasTelegram && health.uptimeSeconds > 60
     && now - (health.lastTelegramPollAt || 0) > 60000) {
-    return warn(name, detail, 'Telegram polling đứng quá 60 giây; xem log bridge.');
+    return warn(name, detail, 'Telegram polling has been stuck for over 60 seconds; check the bridge log.');
   }
-  if (health.facebookQueueDepth > 0) return warn(name, detail, 'Còn tin Facebook đang chờ; đợi rồi chạy lại.');
+  if (health.facebookQueueDepth > 0) return warn(name, detail, 'Facebook messages are still queued; wait and run again.');
   return ok(name, detail);
 }
 
 function evaluateRcWebhook(health, { now, secretConfigured }) {
   const name = 'Webhook Rocket.Chat';
   const hook = health && health.rocketChatWebhook;
-  if (!hook) return fail(name, 'không đọc được trạng thái (bridge chưa chạy?)', 'Sửa mục Bridge /health trước.');
+  if (!hook) return fail(name, 'cannot read the status (is the bridge running?)', 'Fix the Bridge /health check first.');
   if (!hook.enabled) {
-    const fix = 'Đặt ROCKETCHAT_WEBHOOK_SECRET trong .env, khớp Secret Token trong Rocket.Chat, rồi khởi động lại bridge.';
+    const fix = 'Set ROCKETCHAT_WEBHOOK_SECRET in .env to match the Secret Token in Rocket.Chat, then restart the bridge.';
     return secretConfigured
-      ? fail(name, 'bridge đang chạy chưa nhận secret', fix)
-      : warn(name, 'đang tắt; chỉ dùng polling (chậm hơn)', fix);
+      ? fail(name, 'the running bridge has not picked up the secret', fix)
+      : warn(name, 'disabled; polling only (slower)', fix);
   }
-  const counts = `sự kiện=${hook.events}, bị từ chối=${hook.rejected}`;
+  const counts = `events=${hook.events}, rejected=${hook.rejected}`;
   if (hook.rejected > 0 && !hook.events) {
-    return fail(name, `mọi yêu cầu đều bị từ chối (${counts})`,
-      'Secret Token trong Rocket.Chat khác ROCKETCHAT_WEBHOOK_SECRET.');
+    return fail(name, `every request was rejected (${counts})`,
+      'The Secret Token in Rocket.Chat differs from ROCKETCHAT_WEBHOOK_SECRET.');
   }
-  if (hook.alive) return ok(name, `đang sống, sự kiện cuối ${ago(hook.lastEventAt, now)} (${counts})`);
-  return warn(name, `chưa/không còn sự kiện gần đây, sự kiện cuối ${ago(hook.lastEventAt, now)} (${counts})`,
-    'Bình thường sau khi vừa khởi động. Gửi 1 tin thử từ agent rồi chạy lại; vẫn vậy thì kiểm tra Webhook URL.');
+  if (hook.alive) return ok(name, `alive, last event ${ago(hook.lastEventAt, now)} (${counts})`);
+  return warn(name, `no recent events, last event ${ago(hook.lastEventAt, now)} (${counts})`,
+    'Normal right after startup. Send a test message as an agent and run again; if nothing changes, check the Webhook URL.');
 }
 
 function evaluateAgents(config) {
   const name = 'Agent Omnichannel';
-  if (!config) return fail(name, 'không đọc được cấu hình Livechat', 'Kiểm tra Rocket.Chat đã khởi động xong.');
-  if (config.enabled === false) return fail(name, 'Omnichannel/Livechat đang tắt', 'Bật trong Administration > Omnichannel.');
+  if (!config) return fail(name, 'cannot read the Livechat config', 'Check that Rocket.Chat has finished starting.');
+  if (config.enabled === false) return fail(name, 'Omnichannel/Livechat is disabled', 'Enable it in Administration > Omnichannel.');
   if (!config.online) {
-    return fail(name, 'không có agent nào online và Available',
-      'Đăng nhập Rocket.Chat bằng tài khoản agent, đặt trạng thái Online và bật nhận chat Omnichannel.');
+    return fail(name, 'no agent is online and Available',
+      'Sign in to Rocket.Chat as an agent, set the status to Online and turn on Omnichannel chats.');
   }
-  return ok(name, 'có ít nhất một agent online');
+  return ok(name, 'at least one agent is online');
 }
 
 // ---------------------------------------------------------------- ngrok
@@ -246,26 +246,26 @@ function configuredPublicUrl(env) {
 /** Decide from the ngrok local API which public URL to test; `url` is '' when none fits. */
 function evaluateTunnel(tunnels, expected, port) {
   const name = 'Tunnel ngrok';
-  const restart = `Chạy \`ngrok http --url=<domain-cố-định> ${port}\`.`;
+  const restart = `Run \`ngrok http --url=<fixed-domain> ${port}\`.`;
   if (!tunnels) {
     return {
       url: expected,
-      result: expected ? null : fail(name, 'không đọc được API 127.0.0.1:4040 và chưa đặt DEMO_PUBLIC_URL', restart),
+      result: expected ? null : fail(name, 'cannot read the API at 127.0.0.1:4040 and DEMO_PUBLIC_URL is not set', restart),
     };
   }
   const https = tunnels.filter((t) => String(t.public_url).startsWith('https://'));
-  if (!https.length) return { url: '', result: fail(name, 'ngrok chạy nhưng không có tunnel https', restart) };
+  if (!https.length) return { url: '', result: fail(name, 'ngrok is running but has no https tunnel', restart) };
   const tunnel = expected ? https.find((t) => originOf(t.public_url) === expected) : https[0];
   if (!tunnel) {
     return {
       url: '',
-      result: fail(name, `tunnel đang mở là ${https.map((t) => t.public_url).join(', ')}, không phải ${expected}`, restart),
+      result: fail(name, `the open tunnel is ${https.map((t) => t.public_url).join(', ')}, not ${expected}`, restart),
     };
   }
   const addr = String((tunnel.config && tunnel.config.addr) || '');
   const target = (addr.match(/(\d+)\/?$/) || [])[1];
   if (target && Number(target) !== Number(port)) {
-    return { url: '', result: fail(name, `tunnel trỏ vào cổng ${target}, bridge ở cổng ${port}`, restart) };
+    return { url: '', result: fail(name, `the tunnel points to port ${target}, the bridge is on port ${port}`, restart) };
   }
   return { url: originOf(tunnel.public_url), result: null };
 }
@@ -280,48 +280,48 @@ async function checkTunnel(fetchImpl, env, port) {
   if (!health || !health.ok || !isBridgeHealth(health.body)) {
     return {
       url,
-      result: fail(name, `${url}/health không trả lời ok (${health ? `HTTP ${health.status}` : 'không kết nối được'})`,
-        'Kiểm tra mạng, cửa sổ ngrok và bridge.'),
+      result: fail(name, `${url}/health did not answer ok (${health ? `HTTP ${health.status}` : 'cannot connect'})`,
+        'Check the network, the ngrok window and the bridge.'),
     };
   }
   if (!expected) {
     return {
       url,
-      result: warn(name, `${url} tới được bridge, nhưng chưa có địa chỉ cấu hình để đối chiếu`,
-        'Thêm DEMO_PUBLIC_URL=<địa chỉ ngrok cố định> vào .env và so với Callback URL trên Meta.'),
+      result: warn(name, `${url} reaches the bridge, but no configured address to compare with`,
+        'Add DEMO_PUBLIC_URL=<fixed ngrok address> to .env and compare it with the Callback URL in Meta.'),
     };
   }
-  return { url, result: ok(name, `${url} tới được bridge`) };
+  return { url, result: ok(name, `${url} reaches the bridge`) };
 }
 
 // ---------------------------------------------------------------- Telegram
 
 function evaluateTelegramMode(info, { polling, publicUrl, secretConfigured, now }) {
-  const name = 'Telegram: chế độ nhận tin';
-  if (!info) return fail(name, 'không gọi được getWebhookInfo', 'Kiểm tra mạng và TELEGRAM_BOT_TOKEN.');
+  const name = 'Telegram: receive mode';
+  if (!info) return fail(name, 'cannot call getWebhookInfo', 'Check the network and TELEGRAM_BOT_TOKEN.');
   const pending = Number(info.pending_update_count) || 0;
   if (polling) {
     if (info.url) {
-      return fail(name, `TELEGRAM_POLLING=true nhưng bot còn webhook (${originOf(info.url)}); getUpdates sẽ bị 409`,
-        'Xoá webhook bằng Bot API deleteWebhook, hoặc đặt TELEGRAM_POLLING=false.');
+      return fail(name, `TELEGRAM_POLLING=true but the bot still has a webhook (${originOf(info.url)}); getUpdates will get 409`,
+        'Remove the webhook with the Bot API deleteWebhook, or set TELEGRAM_POLLING=false.');
     }
     return pending > 5
-      ? warn(name, `polling, còn ${pending} update chờ`, 'Đợi bridge xử lý hết rồi chạy lại.')
-      : ok(name, `polling, không có webhook, update chờ=${pending}`);
+      ? warn(name, `polling, ${pending} updates pending`, 'Wait for the bridge to process them and run again.')
+      : ok(name, `polling, no webhook, pending updates=${pending}`);
   }
   if (!info.url) {
-    return fail(name, 'TELEGRAM_POLLING=false nhưng chưa đăng ký webhook', 'Chạy `npm run tg:set-webhook`.');
+    return fail(name, 'TELEGRAM_POLLING=false but no webhook is registered', 'Run `npm run tg:set-webhook`.');
   }
   if (!/\/webhook\/telegram\/?$/.test(info.url) || (publicUrl && originOf(info.url) !== publicUrl)) {
-    return fail(name, `webhook đang trỏ tới ${originOf(info.url)} (đường dẫn hoặc domain không khớp)`,
-      'Sửa TELEGRAM_WEBHOOK_URL rồi chạy `npm run tg:set-webhook`.');
+    return fail(name, `the webhook points to ${originOf(info.url)} (path or domain does not match)`,
+      'Fix TELEGRAM_WEBHOOK_URL, then run `npm run tg:set-webhook`.');
   }
   if (info.last_error_date && now - info.last_error_date * 1000 < 60 * 60 * 1000) {
-    return warn(name, `webhook có lỗi trong 1 giờ qua: ${info.last_error_message}; update chờ=${pending}`,
-      'Gửi tin thử rồi chạy lại.');
+    return warn(name, `the webhook had an error in the last hour: ${info.last_error_message}; pending updates=${pending}`,
+      'Send a test message and run again.');
   }
-  if (!secretConfigured) return warn(name, 'webhook không có secret', 'Đặt TELEGRAM_WEBHOOK_SECRET.');
-  return ok(name, `webhook ${originOf(info.url)}, update chờ=${pending}`);
+  if (!secretConfigured) return warn(name, 'the webhook has no secret', 'Set TELEGRAM_WEBHOOK_SECRET.');
+  return ok(name, `webhook ${originOf(info.url)}, pending updates=${pending}`);
 }
 
 // ---------------------------------------------------------------- Facebook
@@ -329,31 +329,31 @@ function evaluateTelegramMode(info, { polling, publicUrl, secretConfigured, now 
 /** `token` is the result of facebook.checkToken(). */
 function evaluateFacebook(token, { now, pageId, demoDate }) {
   const name = 'Facebook: Page token';
-  const renew = 'Tạo lại Page token (admin của Page cấp quyền lại), sửa .env, khởi động lại bridge.';
+  const renew = 'Create a new Page token (a Page admin grants access again), update .env and restart the bridge.';
   if (!token.ok) {
     const reason = {
-      missing: 'chưa đặt FB_PAGE_ACCESS_TOKEN',
-      invalid: 'token hết hạn hoặc đã bị thu hồi',
-      unreachable: 'không kết nối được Graph API',
-    }[token.status] || `Graph API báo lỗi (code ${token.code || '?'})`;
-    return fail(name, reason, token.status === 'unreachable' ? 'Kiểm tra mạng rồi chạy lại.' : renew);
+      missing: 'FB_PAGE_ACCESS_TOKEN is not set',
+      invalid: 'the token has expired or was revoked',
+      unreachable: 'cannot connect to the Graph API',
+    }[token.status] || `Graph API error (code ${token.code || '?'})`;
+    return fail(name, reason, token.status === 'unreachable' ? 'Check the network and run again.' : renew);
   }
-  const limits = [['token', token.expiresAt], ['quyền truy cập dữ liệu', token.dataAccessExpiresAt]]
+  const limits = [['token', token.expiresAt], ['data access', token.dataAccessExpiresAt]]
     .filter(([, seconds]) => seconds > 0)
     .map(([label, seconds]) => ({ label, at: seconds * 1000, days: Math.floor((seconds * 1000 - now) / DAY_MS) }));
   if (!limits.length) {
-    return warn(name, 'token hợp lệ nhưng không đọc được hạn', 'Chạy `npm run fb:check` và xem Access Token Debugger của Meta.');
+    return warn(name, 'the token is valid but its expiry cannot be read', 'Run `npm run fb:check` and check the token in the Meta Access Token Debugger.');
   }
-  const parts = limits.map((l) => `${l.label} còn ${l.days} ngày (đến ${dateVi(l.at)})`);
-  if (!token.expiresAt) parts.unshift('token không hết hạn');
+  const parts = limits.map((l) => `${l.label} expires in ${l.days} days (on ${formatDate(l.at)})`);
+  if (!token.expiresAt) parts.unshift('token does not expire');
   const detail = parts.join(', ');
   const soonest = limits.reduce((a, b) => (a.at < b.at ? a : b));
   if (soonest.at <= now) return fail(name, detail, renew);
   const demoEnd = demoDate ? Date.parse(`${demoDate}T23:59:59`) : NaN;
-  if (soonest.at <= demoEnd) return fail(name, `${detail}; hết hạn trước ngày demo ${demoDate}`, renew);
+  if (soonest.at <= demoEnd) return fail(name, `${detail}; expires before the demo date ${demoDate}`, renew);
   if (soonest.days < TOKEN_WARN_DAYS) return warn(name, detail, renew);
   if (pageId && /^\d+$/.test(pageId) && token.pageId !== pageId) {
-    return warn(name, `${detail}; token thuộc Page khác FB_PAGE_ID`, 'Kiểm tra lại token đang dùng.');
+    return warn(name, `${detail}; the token belongs to a Page other than FB_PAGE_ID`, 'Check which token is in use.');
   }
   return ok(name, detail);
 }
@@ -361,17 +361,17 @@ function evaluateFacebook(token, { now, pageId, demoDate }) {
 // ---------------------------------------------------------------- AI
 
 async function checkAi(fetchImpl, env) {
-  const name = 'AI trả lời tự động';
-  if (env.AI_ENABLED !== 'true') return warn(name, 'đang tắt; phần demo AI sẽ không chạy', 'Đặt AI_ENABLED=true rồi khởi động lại bridge.');
-  if (!env.AI_API_KEY) return fail(name, 'bật AI nhưng chưa có AI_API_KEY', 'Điền AI_API_KEY trong .env.');
+  const name = 'AI auto-reply';
+  if (env.AI_ENABLED !== 'true') return warn(name, 'disabled; the AI part of the demo will not run', 'Set AI_ENABLED=true and restart the bridge.');
+  if (!env.AI_API_KEY) return fail(name, 'AI is enabled but AI_API_KEY is missing', 'Fill in AI_API_KEY in .env.');
   const base = trimUrl(env.AI_BASE_URL) || 'https://api.openai.com/v1';
   const res = await getJson(fetchImpl, `${base}/models`, { Authorization: `Bearer ${env.AI_API_KEY}` }).catch(() => null);
-  if (!res) return fail(name, 'không kết nối được máy chủ AI', 'Kiểm tra mạng và AI_BASE_URL.');
-  if (res.status === 401 || res.status === 403) return fail(name, `API key bị từ chối (HTTP ${res.status})`, 'Thay AI_API_KEY.');
-  if (!res.ok) return warn(name, `GET /models trả HTTP ${res.status}`, 'Hỏi thử bot một câu để chắc chắn.');
-  const admin = env.ADMIN_API_KEY ? '' : '; chưa có ADMIN_API_KEY nên không upload tài liệu được';
-  const detail = `API key được chấp nhận, model ${env.AI_MODEL || 'gpt-4o-mini'}${admin}`;
-  return admin ? warn(name, detail, 'Đặt ADMIN_API_KEY nếu muốn nạp tài liệu cho khách Messenger.') : ok(name, detail);
+  if (!res) return fail(name, 'cannot connect to the AI server', 'Check the network and AI_BASE_URL.');
+  if (res.status === 401 || res.status === 403) return fail(name, `API key rejected (HTTP ${res.status})`, 'Replace AI_API_KEY.');
+  if (!res.ok) return warn(name, `GET /models returned HTTP ${res.status}`, 'Ask the bot a test question to be sure.');
+  const admin = env.ADMIN_API_KEY ? '' : '; ADMIN_API_KEY is not set, so documents cannot be uploaded';
+  const detail = `API key accepted, model ${env.AI_MODEL || 'gpt-4o-mini'}${admin}`;
+  return admin ? warn(name, detail, 'Set ADMIN_API_KEY to upload documents for Messenger customers.') : ok(name, detail);
 }
 
 // ---------------------------------------------------------------- Windows power
@@ -388,15 +388,15 @@ function parsePowercfg(text) {
 }
 
 function evaluateSleep(standby, hibernate, { onBattery } = {}) {
-  const name = 'Windows: không ngủ khi cắm sạc';
-  const fix = 'Settings > System > Power > Screen and sleep: khi cắm sạc chọn "Never" (hoặc tự chạy `powercfg /change standby-timeout-ac 0` và `powercfg /change hibernate-timeout-ac 0`).';
-  if (!standby) return warn(name, 'không đọc được powercfg', fix);
-  if (standby.ac !== 0) return fail(name, `máy sẽ ngủ sau ${Math.round(standby.ac / 60)} phút khi cắm sạc`, fix);
+  const name = 'Windows: no sleep on AC power';
+  const fix = 'Settings > System > Power > Screen and sleep: choose "Never" when plugged in (or run `powercfg /change standby-timeout-ac 0` and `powercfg /change hibernate-timeout-ac 0`).';
+  if (!standby) return warn(name, 'cannot read powercfg', fix);
+  if (standby.ac !== 0) return fail(name, `the laptop sleeps after ${Math.round(standby.ac / 60)} min on AC power`, fix);
   if (hibernate && hibernate.ac !== 0) {
-    return warn(name, `sleep đã tắt, nhưng hibernate sau ${Math.round(hibernate.ac / 60)} phút`, fix);
+    return warn(name, `sleep is off, but it hibernates after ${Math.round(hibernate.ac / 60)} min`, fix);
   }
-  if (onBattery) return warn(name, 'đã tắt sleep khi cắm sạc, nhưng máy đang chạy pin', 'Cắm sạc.');
-  return ok(name, 'sleep khi cắm sạc đã tắt');
+  if (onBattery) return warn(name, 'sleep on AC power is off, but the laptop is on battery', 'Plug in the charger.');
+  return ok(name, 'sleep on AC power is off');
 }
 
 const processQuery = (port) => [
@@ -450,7 +450,7 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
     containers = parseDockerPs(await exec('docker', ['ps', '-a', '--format', '{{json .}}']));
     results.push(...evaluateContainers(containers));
   } catch {
-    results.push(fail('Docker', 'không chạy được `docker ps`', 'Mở Docker Desktop và đợi trạng thái Running.'));
+    results.push(fail('Docker', 'cannot run `docker ps`', 'Open Docker Desktop and wait until it shows Running.'));
   }
 
   const port = resolveBridgePort(env, containers, DEFAULTS.port);
@@ -458,8 +458,8 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
 
   const info = await getJson(fetchImpl, `${rocketChatUrl}/api/info`).catch(() => null);
   results.push(info && info.ok
-    ? ok('Rocket.Chat', `${rocketChatUrl} trả lời, phiên bản ${(info.body && info.body.version) || '?'}`)
-    : fail('Rocket.Chat', `${rocketChatUrl} không trả lời`, 'Kiểm tra container rocketchat; lần đầu khởi động mất 1-3 phút.'));
+    ? ok('Rocket.Chat', `${rocketChatUrl} answers, version ${(info.body && info.body.version) || '?'}`)
+    : fail('Rocket.Chat', `${rocketChatUrl} does not answer`, 'Check the rocketchat container; the first start takes 1-3 minutes.'));
 
   const healthRes = await getJson(fetchImpl, `http://127.0.0.1:${port}/health`).catch(() => null);
   const health = healthRes && healthRes.ok && isBridgeHealth(healthRes.body) ? healthRes.body : null;
@@ -474,19 +474,19 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
     ? evaluateBridgeProcesses({ ...machine, port, containers })
     : (bridgeContainers(containers).length
       ? evaluateBridgeProcesses({ processes: [], listeners: [], port, containers })
-      : warn('Đúng một tiến trình bridge', 'không đọc được danh sách tiến trình (chỉ hỗ trợ Windows)', 'Tự kiểm tra bằng Task Manager.')));
+      : warn('Exactly one bridge process', 'cannot read the process list (Windows only)', 'Check in Task Manager.')));
 
   const tunnel = await checkTunnel(fetchImpl, env, port);
   results.push(tunnel.result);
 
   if (!env.TELEGRAM_BOT_TOKEN) {
-    results.push(fail('Telegram: bot token', 'chưa đặt TELEGRAM_BOT_TOKEN', 'Điền token trong .env.'));
+    results.push(fail('Telegram: bot token', 'TELEGRAM_BOT_TOKEN is not set', 'Fill in the token in .env.'));
   } else {
     const token = await quietly(() => telegram.checkToken());
     results.push(token.ok
-      ? ok('Telegram: bot token', `getMe thành công, bot @${token.username}`)
-      : fail('Telegram: bot token', token.status === 'unreachable' ? 'không kết nối được Telegram' : 'token sai hoặc đã bị thu hồi',
-        'Kiểm tra mạng / lấy token mới từ BotFather.'));
+      ? ok('Telegram: bot token', `getMe succeeded, bot @${token.username}`)
+      : fail('Telegram: bot token', token.status === 'unreachable' ? 'cannot connect to Telegram' : 'the token is wrong or was revoked',
+        'Check the network, or get a new token from BotFather.'));
     const hook = await getJson(fetchImpl, `${API.telegram.baseUrl}/bot${ENV.telegramBotToken}/getWebhookInfo`).catch(() => null);
     results.push(evaluateTelegramMode(hook && hook.body && hook.body.ok ? hook.body.result : null, {
       polling,
@@ -499,11 +499,11 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
   const fbToken = await quietly(() => facebook.checkToken());
   results.push(evaluateFacebook(fbToken, { now, pageId: env.FB_PAGE_ID, demoDate: env.DEMO_DATE }));
   if (env.FB_PAGE_ACCESS_TOKEN && (!env.FB_VERIFY_TOKEN || !env.FB_APP_SECRET)) {
-    results.push(warn('Facebook: webhook', 'thiếu FB_VERIFY_TOKEN hoặc FB_APP_SECRET', 'Điền đủ trong .env.'));
+    results.push(warn('Facebook: webhook', 'FB_VERIFY_TOKEN or FB_APP_SECRET is missing', 'Fill them in .env.'));
   }
   const mocked = ['TELEGRAM_API_BASE_URL', 'FB_GRAPH_BASE_URL'].filter((key) => env[key]);
   if (mocked.length) {
-    results.push(warn('Địa chỉ API nền tảng', `đang bị đổi bởi ${mocked.join(', ')}`, 'Bỏ các biến này khi demo thật (trừ khi cố ý).'));
+    results.push(warn('Platform API addresses', `overridden by ${mocked.join(', ')}`, 'Remove these variables for the real demo (unless intended).'));
   }
 
   results.push(evaluateRcWebhook(health, { now, secretConfigured: Boolean(env.ROCKETCHAT_WEBHOOK_SECRET) }));
@@ -521,7 +521,7 @@ async function runChecks({ env = process.env, fetchImpl = fetch, exec = run, pla
       .then(parsePowercfg).catch(() => null);
     results.push(evaluateSleep(await query('STANDBYIDLE'), await query('HIBERNATEIDLE'), machine || {}));
   } else {
-    results.push(warn('Windows: không ngủ khi cắm sạc', 'bỏ qua vì không phải Windows'));
+    results.push(warn('Windows: no sleep on AC power', 'skipped, not Windows'));
   }
   return results;
 }
@@ -535,7 +535,7 @@ function redact(text, env) {
 
 function evaluateRag(env, { containers = [], modelsResponse = null } = {}) {
   const name = 'Cloud RAG';
-  if (env.RAG_ENABLED !== 'true') return ok(name, 'đang tắt (RAG_ENABLED=false)');
+  if (env.RAG_ENABLED !== 'true') return ok(name, 'disabled (RAG_ENABLED=false)');
   const required = [
     'RAG_DATABASE_URL',
     'RAG_SUPABASE_URL',
@@ -545,7 +545,7 @@ function evaluateRag(env, { containers = [], modelsResponse = null } = {}) {
   ];
   const missing = required.filter((key) => !String(env[key] || '').trim());
   if (missing.length) {
-    return fail(name, `thiếu biến: ${missing.join(', ')}`, 'Điền đủ biến RAG_* trong .env (xem docs/rag.md).');
+    return fail(name, `missing variables: ${missing.join(', ')}`, 'Fill in the RAG_* variables in .env (see docs/rag.md).');
   }
   const { isAllowedUrl } = require('../src/knowledge/rag/embeddings');
   const baseUrl = trimUrl(env.RAG_EMBEDDING_BASE_URL);
@@ -553,32 +553,32 @@ function evaluateRag(env, { containers = [], modelsResponse = null } = {}) {
   const allowInsecureHttp = env.RAG_EMBEDDING_ALLOW_HTTP === 'true';
   try {
     if (!isAllowedUrl(baseUrl, { allowInsecureHttp })) {
-      return fail(name, `RAG_EMBEDDING_BASE_URL không hợp lệ (${baseUrl})`,
-        'Dùng HTTPS cho dịch vụ ngoài, hoặc dùng ollama/localhost, hoặc bật RAG_EMBEDDING_ALLOW_HTTP=true.');
+      return fail(name, `RAG_EMBEDDING_BASE_URL is not allowed (${baseUrl})`,
+        'Use HTTPS for an external service, or ollama/localhost, or set RAG_EMBEDDING_ALLOW_HTTP=true.');
     }
   } catch {
-    return fail(name, 'RAG_EMBEDDING_BASE_URL không phải URL hợp lệ', 'Kiểm tra lại URL embedding trong .env.');
+    return fail(name, 'RAG_EMBEDDING_BASE_URL is not a valid URL', 'Check the embedding URL in .env.');
   }
   const host = new URL(baseUrl).hostname.toLowerCase();
   if (host === 'ollama') {
     const running = containers.find((c) => c.state === 'running' && imageName(c.image) === 'ollama');
     if (!running) {
-      return fail(name, `embedding trỏ http://ollama nhưng container ollama không chạy`,
-        'Chạy `docker compose --profile rag-ollama up -d` để bật Ollama và kéo model.');
+      return fail(name, `embedding points to http://ollama but the ollama container is not running`,
+        'Run `docker compose --profile rag-ollama up -d` to start Ollama and pull the model.');
     }
-    return ok(name, `namespace=${env.RAG_NAMESPACE || 'default'}, model=${model}, container ${running.name} đang chạy`);
+    return ok(name, `namespace=${env.RAG_NAMESPACE || 'default'}, model=${model}, container ${running.name} is running`);
   }
   if (!modelsResponse) {
-    return warn(name, `không gọi được ${baseUrl}/models`, 'Kiểm tra dịch vụ embedding đã bật chưa.');
+    return warn(name, `cannot call ${baseUrl}/models`, 'Check that the embedding service is running.');
   }
   if (modelsResponse.status === 401 || modelsResponse.status === 403) {
-    return fail(name, 'RAG_EMBEDDING_API_KEY bị từ chối', 'Kiểm tra lại RAG_EMBEDDING_API_KEY trong .env.');
+    return fail(name, 'RAG_EMBEDDING_API_KEY was rejected', 'Check RAG_EMBEDDING_API_KEY in .env.');
   }
   const list = Array.isArray(modelsResponse.body && modelsResponse.body.data)
     ? modelsResponse.body.data.map((m) => String(m && m.id || ''))
     : [];
   if (list.length > 0 && !list.some((id) => id === model || id.startsWith(`${model}:`))) {
-    return warn(name, `dịch vụ embedding không liệt kê model "${model}"`, `Kéo/chọn đúng model "${model}" (VD: ollama pull ${model}).`);
+    return warn(name, `the embedding service does not list model "${model}"`, `Pull or pick model "${model}" (for example: ollama pull ${model}).`);
   }
   return ok(name, `namespace=${env.RAG_NAMESPACE || 'default'}, model=${model}`);
 }
@@ -595,21 +595,21 @@ async function checkRag(fetchImpl, env, containers) {
 }
 
 function formatReport(results, env = {}) {
-  const label = { ok: '[OK]   ', warn: '[CHÚ Ý]', fail: '[FAIL] ' };
+  const label = { ok: '[OK]   ', warn: '[WARN] ', fail: '[FAIL] ' };
   const lines = results.map((r) => {
     const line = `${label[r.level]} ${r.name}: ${r.detail}`;
     return r.level !== 'ok' && r.fix ? `${line}\n         -> ${r.fix}` : line;
   });
   const count = (level) => results.filter((r) => r.level === level).length;
-  lines.push('', `Kết quả: ${count('ok')} OK, ${count('warn')} chú ý, ${count('fail')} FAIL.`,
-    count('fail') ? 'CHƯA sẵn sàng demo: sửa các mục FAIL rồi chạy lại.' : 'Sẵn sàng demo (đọc lại các mục CHÚ Ý nếu có).');
+  lines.push('', `Result: ${count('ok')} OK, ${count('warn')} WARN, ${count('fail')} FAIL.`,
+    count('fail') ? 'NOT ready for the demo: fix the FAIL items and run again.' : 'Ready for the demo (review any WARN items).');
   return redact(lines.join('\n'), env);
 }
 
 async function main() {
   require('dotenv').config({ path: process.env.DOTENV_CONFIG_PATH || path.join(ROOT, '.env') });
   const results = await runChecks();
-  console.log(`KIỂM TRA TRƯỚC DEMO - ${new Date().toLocaleString('vi-VN')}\n`);
+  console.log(`PRE-DEMO CHECK - ${new Date().toLocaleString('en-GB')}\n`);
   console.log(formatReport(results, process.env));
   process.exitCode = results.some((r) => r.level === 'fail') ? 1 : 0;
 }
@@ -617,7 +617,7 @@ async function main() {
 if (require.main === module) {
   main()
     .catch((err) => {
-      console.error(redact(`[FAIL] demo:check dừng vì lỗi: ${err.message}`, process.env));
+      console.error(redact(`[FAIL] demo:check stopped on an error: ${err.message}`, process.env));
       process.exitCode = 1;
     })
     // Keep-alive sockets must not delay the exit.

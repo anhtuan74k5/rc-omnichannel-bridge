@@ -75,7 +75,7 @@ test('Facebook expiry: days left, demo date, expired and invalid tokens', () => 
   const token = (extra) => ({ ok: true, status: 'ok', pageId: '1', expiresAt: 0, dataAccessExpiresAt: inDays(60), ...extra });
   const evaluate = (result, extra) => check.evaluateFacebook(result, { now: NOW, ...extra });
   assert.equal(evaluate(token()).level, 'ok');
-  assert.match(evaluate(token()).detail, /không hết hạn.*còn 60 ngày/);
+  assert.match(evaluate(token()).detail, /does not expire.*expires in 60 days/);
   assert.equal(evaluate(token({ dataAccessExpiresAt: inDays(10) })).level, 'warn');
   assert.equal(evaluate(token({ expiresAt: inDays(-1) })).level, 'fail');
   assert.equal(evaluate(token({ expiresAt: inDays(20) }), { demoDate: '2027-02-01' }).level, 'fail');

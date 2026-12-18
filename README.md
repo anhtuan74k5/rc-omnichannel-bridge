@@ -816,7 +816,7 @@ src/
   lib/                      httpClient, logger, debugDump
   media/                    Download, classify and convert media
   constants/                Configuration, messages, errors
-  knowledge/                ai.js, conversationMemory.js, documents.js, liveLookup.js, rag/ (Cloud RAG), prompt.md
+  knowledge/                ai.js, conversationMemory.js, documents.js, liveLookup.js, rag/ (Cloud RAG)
 scripts/
   rc-bootstrap.js           rc-setup: prepares a fresh Rocket.Chat
   rag-migrate.js            npm run rag:migrate (PostgreSQL/pgvector schema migrations)
