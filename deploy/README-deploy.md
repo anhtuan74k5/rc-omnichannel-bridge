@@ -21,8 +21,8 @@ node deploy/make-server-env.js <host>
 ```
 
 The result is `data/server.env` (not committed). The Telegram, Facebook and AI tokens are kept
-from your local `.env`; the admin password, agent password, `ROCKETCHAT_WEBHOOK_SECRET` and
-`ADMIN_API_KEY` are newly generated. Running the script again keeps the secrets it generated.
+from your local `.env`; the admin password, agent password, `ROCKETCHAT_WEBHOOK_SECRET`,
+`TELEGRAM_WEBHOOK_SECRET` and `ADMIN_API_KEY` are newly generated. Running the script again keeps the secrets it generated.
 **Keep this file**: it is where you look up the passwords to sign in.
 
 | Rocket.Chat account | Username | Password in `data/server.env` |

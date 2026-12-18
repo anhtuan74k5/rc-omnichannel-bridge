@@ -21,7 +21,7 @@ module.exports = [
       eqeqeq: ['warn', 'always', { null: 'ignore' }],
       'no-var': 'warn',
       'prefer-const': 'warn',
-      // Added in ESLint 9+ recommended; 3 existing hits, kept as warn until refactor settles.
+      // Added in ESLint 9+ recommended; kept as warn (no current hits).
       'no-useless-assignment': 'warn',
     },
   },

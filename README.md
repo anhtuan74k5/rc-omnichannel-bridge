@@ -38,6 +38,7 @@ What it does:
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
 - [Project layout](#project-layout)
+- [Contributors](#contributors)
 
 ## Architecture
 
@@ -178,7 +179,7 @@ bridge start.
    `https://<PUBLIC_DOMAIN>/webhook/facebook`. Keep the same Verify token.
 
 Only the platform webhooks (Facebook, Telegram, Zalo) and the Rocket.Chat UI are public.
-`/health`, `/documents`, `/metrics` and the Rocket.Chat webhook answer `404` from
+`/health`, `/documents`, `/admin/documents` and the Rocket.Chat webhook answer `404` from
 outside. Check health on the server with `curl http://127.0.0.1:3001/health`.
 MongoDB and NATS publish no ports, and Rocket.Chat and the bridge listen on
 `127.0.0.1` only (change with `RC_BIND_IP` / `BRIDGE_BIND_IP`).
@@ -277,7 +278,7 @@ The Compose service uses the community image `aiogram/telegram-bot-api`. The bri
 reads the server's files through a shared read-only volume (group 101) and opens
 nothing outside `TELEGRAM_LOCAL_FILES_DIR`.
 
-## Facebook Messenger
+### Facebook Messenger settings
 
 | Variable | Required | Description |
 |---|---|---|
@@ -601,9 +602,12 @@ either, so text sent with a file arrives as a separate message right after the f
 - `lastAgentPollAt`, `lastTelegramPollAt`;
 - `rocketChat429`, `customerRateLimited`;
 - `credentialsRejectedAt`, `facebookTokenConfigured` (true or false);
-- `rocketChatWebhook`.
+- `rocketChatWebhook`;
+- `ai` (`handled`, `handoff`, `errors` counters) and `rag` (`enabled`, plus `namespace` and
+  `embedFallbacks` when RAG is on).
 
-Both `/documents` routes need `Authorization: Bearer <ADMIN_API_KEY>`:
+Every `/documents` route needs `Authorization: Bearer <ADMIN_API_KEY>` (the RAG-only routes
+are listed in [docs/rag.md](docs/rag.md)):
 
 ```bash
 curl -X POST "http://localhost:3001/documents/upload" \
