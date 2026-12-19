@@ -25,6 +25,12 @@ const retries = createAgentWaiting();
 const MAX_PROCESSED_MESSAGE_IDS = 200;
 const MEDIA_PLATFORMS = new Set(['telegram', 'facebook', 'zalo']);
 
+/** Rocket.Chat's own file name (already decoded) wins when it has an extension. */
+function preferredFilename(rocketChatName, downloadedName) {
+  const name = String(rocketChatName || '').trim();
+  return /\.[A-Za-z0-9]{1,8}$/.test(name) ? name : (downloadedName || name);
+}
+
 /**
  * `moveCursor`: only a polled batch of the current room may advance the polling
  * cursor. A pushed message says nothing about the ones before it.
@@ -145,7 +151,7 @@ function deliverAgentMessages(entry, messages, closed = Boolean(messages.closed)
               ...attachment,
               buffer: downloaded.buffer,
               mimeType: downloaded.mimeType || attachment.mimeType,
-              filename: downloaded.filename || attachment.filename,
+              filename: preferredFilename(attachment.filename, downloaded.filename),
               size: downloaded.buffer.length,
             }, completed.size === 0 ? text : '');
             completed.add(attachment.source);

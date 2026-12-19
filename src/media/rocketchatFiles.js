@@ -49,6 +49,18 @@ function isPermanentDownloadError(error) {
   ].includes(error && error.code);
 }
 
+/** Last path segment without query, percent-decoded; a broken escape keeps the raw text. */
+function filenameFromPath(urlOrPath) {
+  const raw = String(urlOrPath).split(/[?#]/, 1)[0].split(/[\\/]/).pop() || '';
+  let name;
+  try {
+    name = decodeURIComponent(raw);
+  } catch {
+    name = raw;
+  }
+  return name.replace(/[\\/]/g, '_') || 'download';
+}
+
 async function downloadRocketChatFile(urlOrPath) {
   // The login's HTTP status is not passed on: delivery would read it as the
   // platform refusing the file and drop it.
@@ -90,7 +102,7 @@ async function downloadRocketChatFile(urlOrPath) {
   return {
     buffer,
     mimeType: response.headers.get('content-type') || MIME_TYPES.octetStream,
-    filename: urlOrPath.split(/[\\/]/).pop() || 'download',
+    filename: filenameFromPath(urlOrPath),
   };
 }
 
