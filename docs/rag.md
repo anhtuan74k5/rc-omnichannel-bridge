@@ -5,14 +5,14 @@ stores their ownership, indexing state, page references, text chunks and embeddi
 One environment uses one `RAG_NAMESPACE`. Shared documents can be searched by
 Telegram, Messenger and Zalo in that namespace. Private document uploads and
 queries are enabled for direct Telegram chats and scoped by bot ID and chat ID.
-The bridge validates authorization before it retrieves excerpts for DeepSeek.
+The bridge validates authorization before it retrieves excerpts for the chat model (`AI_MODEL`).
 In a private Telegram chat, a file upload or an explicit choice by filename sets
 the active document for the current Rocket.Chat room. Follow-ups such as “this file”
 or “page 2” use that room's selection. A new room starts with no active document.
 The same Telegram user can still choose an earlier private document by filename,
 type `/files` (or `/docs`) to list their uploaded private documents and see
-which one is currently selected in the room, or type `/delete <filename>` to
-delete one of their own private documents.
+which one is currently selected in the room, or type `/delete <filename>`
+(or `/del <filename>`) to delete one of their own private documents.
 
 ## Provisioning
 
@@ -20,7 +20,8 @@ delete one of their own private documents.
    bucket called `rag-files`. Set its upload limit to at least the bridge's
    chosen `RAG_MAX_FILE_BYTES`. Obtain a server-only Supabase secret key and
    save it to the bridge's secret store or local `.env`.
-2. Obtain a PostgreSQL connection for the schema owner. Use Direct or Session
+2. Obtain a PostgreSQL 15 or newer connection for the schema owner (migration 003
+   uses `UNIQUE NULLS NOT DISTINCT`). Use Direct or Session
    pooler, since migrations use a session advisory lock. Configure certificate
    verification with `sslmode=verify-full` and the provider's CA when needed.
    Verify the allowed database connections in the target environment.
@@ -40,7 +41,7 @@ npm run rag:migrate
    the embedding service URL and model in `.env`. Set
    `RAG_EMBEDDING_API_KEY` if the endpoint needs authentication. Use the same
    embedding model for questions and documents. Use separate credentials for
-   `AI_*`, which control DeepSeek or the configured chat model. Keep
+   `AI_*`, which control the chat model (for example DeepSeek, as in `.env.example`). Keep
    `RAG_MIGRATION_DATABASE_URL` out of the deployed bridge environment.
 
 ### Embedding with Ollama (`bge-m3`)
@@ -86,8 +87,11 @@ On CPU machines, you can tune `RAG_EMBEDDING_BATCH_SIZE` (default `16`),
 `POST /documents/:id/reindex` for existing documents afterwards.
 
 Short-term conversation memory (`AI_HISTORY_MAX_TURNS`, default `20`, and
-`AI_HISTORY_TTL_MINUTES`, default `30`) keeps recent turns in memory for follow-up
-questions and clears automatically on `/clear`, `/bot`, handoff, or agent takeover.
+`AI_HISTORY_TTL_MINUTES`, default `30`) keeps recent turns for follow-up questions.
+With `MAPPING_STORE=sqlite` (the Docker Compose default) the turns are also saved to
+`mapping-history.db`, so they survive a restart; `AI_HISTORY_STORE=memory` keeps them
+in memory only. The history clears automatically on `/clear`, `/bot`, handoff, room
+close, or agent takeover.
 Public weather/Wikipedia lookup is disabled by default (`AI_LIVE_LOOKUP=false`) so
 support and RAG queries are not intercepted.
 
@@ -97,12 +101,23 @@ support and RAG queries are not intercepted.
    require `FB_APP_SECRET` when cloud RAG is on. Set `ADMIN_API_KEY` for
    document management on the private bridge endpoint.
 
-Start the bridge. Set `ROCKETCHAT_URL` to the WeTeams dev workspace when running
-with Node. The bundled Compose stack uses its own Rocket.Chat.
+Start the bridge. When running with Node, set `ROCKETCHAT_URL` to your Rocket.Chat
+server. The bundled Docker Compose stack runs its own Rocket.Chat.
 
 ```powershell
 npm start
 ```
+
+### Other settings
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `RAG_NAMESPACE` | `default` | Separates documents of different environments in one database |
+| `RAG_STORAGE_BUCKET` | `rag-files` | Private Supabase Storage bucket for original files |
+| `RAG_MAX_FILE_BYTES` | `12582912` (12 MB) | Largest accepted file; capped at 25 MB |
+| `RAG_MAX_DOCUMENTS_PER_OWNER` | `50` | Private documents one Telegram user can keep |
+| `RAG_SHOW_SOURCES` | `focused` | Source file bullets under answers: `focused`, `all` or `none` |
+| `RAG_EMBEDDING_ALLOW_HTTP` | `false` | Allow plain HTTP to another private embedding host |
 
 ## Document lifecycle
 

@@ -4,7 +4,7 @@ const js = require('@eslint/js');
 const globals = require('globals');
 
 module.exports = [
-  { ignores: ['node_modules/**', 'coverage/**', '.claude/**', 'logs/**', 'data/**', 'floorplan/**'] },
+  { ignores: ['node_modules/**', 'coverage/**', 'logs/**', 'data/**'] },
   js.configs.recommended,
   {
     files: ['**/*.js'],
@@ -21,7 +21,7 @@ module.exports = [
       eqeqeq: ['warn', 'always', { null: 'ignore' }],
       'no-var': 'warn',
       'prefer-const': 'warn',
-      // Added in ESLint 9+ recommended; 3 existing hits, kept as warn until refactor settles.
+      // Added in ESLint 9+ recommended; kept as warn (no current hits).
       'no-useless-assignment': 'warn',
     },
   },

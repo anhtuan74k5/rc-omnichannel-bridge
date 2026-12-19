@@ -13,13 +13,9 @@ data
 debug-dumps
 .git
 .github
-.claude
 .vscode
 test
 docs
-floorplan
-PLAN.md
-CODEBASE_AUDIT_REPORT.md
 *.md
 Dockerfile
 docker-compose*.yml

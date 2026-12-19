@@ -1,7 +1,7 @@
 # One public domain for the whole stack (docker compose --profile proxy).
 #   https://<PUBLIC_DOMAIN>/webhook/facebook, /telegram, /zalo -> bridge
 #   everything else                                          -> Rocket.Chat (agent UI)
-# /health, /documents and the Rocket.Chat webhook stay internal
+# /health, /documents, /admin/documents and the Rocket.Chat webhook stay internal
 # (check health on the server: curl http://127.0.0.1:3001/health).
 {$PUBLIC_DOMAIN} {
 	encode zstd gzip

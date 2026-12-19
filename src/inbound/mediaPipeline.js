@@ -1,7 +1,7 @@
 /**
  * Shared pipeline for customer media: download from the platform, upload into
  * the Rocket.Chat room, and on failure tell the customer and the agent.
- * Used by the Telegram and Facebook inbound handlers.
+ * Used by the Telegram, Facebook and Zalo inbound handlers.
  */
 
 const rocketchat = require('../rocketchat/rocketchat');
@@ -12,7 +12,7 @@ const inbound = require('../core/inboundRetries');
 
 /**
  * @param {object} o
- * @param {string} o.platform       'telegram' | 'facebook' (log prefix and room key)
+ * @param {string} o.platform       'telegram' | 'facebook' | 'zalo' (log prefix and room key)
  * @param {string|number} o.userId  platform user id
  * @param {string} o.roomName       visitor display name for a new room
  * @param {string} o.type           media type, for logs and the agent status line

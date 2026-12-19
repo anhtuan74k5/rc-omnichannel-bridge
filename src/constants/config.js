@@ -193,7 +193,8 @@ const ENV = Object.freeze({
     const raw = String(process.env.RAG_SHOW_SOURCES || 'focused').trim().toLowerCase();
     return ['focused', 'all', 'none'].includes(raw) ? raw : 'focused';
   },
-  // Short-term per-customer conversation turns (messages, user+assistant) kept in RAM; 0 disables history.
+  // Short-term per-customer conversation turns (messages, user+assistant); kept in memory, or in SQLite
+  // when AI_HISTORY_STORE, AI_HISTORY_DB or MAPPING_STORE selects it. 0 disables history.
   get aiHistoryMaxTurns() {
     const raw = process.env.AI_HISTORY_MAX_TURNS;
     if (raw === undefined || raw === '') return DEFAULTS.aiHistoryMaxTurns;

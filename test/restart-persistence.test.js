@@ -284,7 +284,7 @@ for (const store of ['json', 'sqlite']) {
       }], false, { complete: true });
       exit({ sentToCustomer: sent });
     });
-    assert.deepEqual(third.sentToCustomer, [['SECRET long answer', 2], ['newer', 0], 'a.jpg']);
+    assert.deepEqual(third.sentToCustomer, [['SECRET long answer', 2], ['newer', 0], 'two.pdf']);
     const after = run(readSaved).saved;
     for (const id of ['100', '200']) {
       assert.equal(after[id].agentRetry, undefined);

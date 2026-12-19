@@ -9,7 +9,7 @@
  *  - POST /webhook/facebook  (Facebook incoming messages)
  *  - POST /webhook/telegram  (Telegram incoming messages)
  *  - POST /webhook/zalo      (Zalo incoming messages, when ZALO_ENABLED)
- *  - POST /webhook/rocketchat, GET /health, /documents*
+ *  - POST /webhook/rocketchat, GET /health, /documents*, /admin/documents*
  *
  * Also re-exports the pieces the tests use.
  */

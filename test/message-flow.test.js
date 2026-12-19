@@ -8,7 +8,7 @@ const os = require('os');
 const path = require('path');
 
 // Isolate from the developer's real .env and mapping.json.
-const mappingFile = path.join(os.tmpdir(), `p1-mapping-${process.pid}.json`);
+const mappingFile = path.join(os.tmpdir(), `message-flow-mapping-${process.pid}.json`);
 process.env.MAPPING_FILE = mappingFile;
 process.env.AI_ENABLED = 'true';
 process.env.RAG_ENABLED = 'false';
@@ -36,7 +36,7 @@ function json(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 }
 
-// ---------------------------------------------------------------- G3 stickers
+// ---------------------------------------------------------------- Stickers
 
 test('a sticker delivered as image + sticker becomes a single image attachment', () => {
   const url = 'https://scontent.xx.fbcdn.net/s.webp';
@@ -73,7 +73,7 @@ test('handleWebhook reports a duplicated sticker once', async () => {
   assert.deepEqual(seen, [['image', 'm1:0']]);
 });
 
-// ------------------------------------------------- G4 plain text and splitting
+// ------------------------------------------------- Plain text and splitting
 
 test('Markdown becomes readable plain text without losing identifiers or math', () => {
   const plain = rcMarkdownToPlainText('*đậm* _nghiêng_ ~gạch~ `code_x` snake_case_name 2 * 3 * 4 [liên kết](https://example.com/a_b)');
@@ -143,7 +143,7 @@ test('sendAgentMessage strips Markdown before sending and skips empty text', asy
   assert.deepEqual(sent, ['xin chào a_b']);
 });
 
-// ------------------------------------------------ G7 delivery error classes
+// ------------------------------------------------ Delivery error classes
 
 test('Facebook delivery errors are classified', () => {
   const kind = (error) => classifyDeliveryError('facebook', error).kind;
@@ -182,7 +182,7 @@ test('Graph errors carry status, code and subcode for classification', async (t)
   });
 });
 
-// ------------------------------------------------------ G6 closed room recovery
+// ------------------------------------------------------ Closed room recovery
 
 function seedEntry(platformUserId, roomId) {
   mapping.load();
@@ -291,7 +291,7 @@ test('pollNewAgentMessages flags a room closed by the agent', async (t) => {
   assert.equal(messages.closed, true);
 });
 
-// ------------------------------------------------------- G5 AI pause + G8 edits
+// ------------------------------------------------------- AI pause and edited messages
 
 function stubConversation(t) {
   const saved = {

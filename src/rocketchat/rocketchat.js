@@ -2,8 +2,7 @@
  * rocketchat.js
  * -------------
  * Integration with Rocket.Chat Omnichannel via the /api/v1/livechat/* REST
- * namespace only. No other Rocket.Chat routes are called (they are blocked by
- * the proxy and return 404).
+ * namespace, plus POST /api/v1/login when the bridge signs in as the agent.
  *
  * IMPORTANT: We use the agent's X-Auth-Token / X-User-Id. They can come from
  * Personal Access Token env vars, or from /api/v1/login with agent credentials.
@@ -132,7 +131,7 @@ async function loginAgent() {
   agentSession = {
     authToken: body.data.authToken,
     userId: body.data.userId,
-    // Rocket.Chat tokens typically last 10 days; we refresh a bit earlier.
+    // Sign in again every 9 days, well inside Rocket.Chat's login expiry.
     expiresAt: Date.now() + 9 * 24 * 60 * 60 * 1000,
   };
   log.info('[rocketchat] Agent logged in successfully.');

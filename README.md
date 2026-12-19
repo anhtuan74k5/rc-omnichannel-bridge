@@ -1,7 +1,5 @@
 # Rocket.Chat Omnichannel Bridge
 
-Cloud RAG setup and test instructions are in [docs/rag.md](docs/rag.md).
-
 A Node.js bridge that connects **Telegram** and **Facebook Messenger** to
 **Rocket.Chat Omnichannel** through the Livechat API (`/api/v1/livechat/*`). A
 **Zalo Official Account** channel is included too, tested against a mock only.
@@ -40,6 +38,7 @@ What it does:
 - [Troubleshooting](#troubleshooting)
 - [Known limitations](#known-limitations)
 - [Project layout](#project-layout)
+- [Contributors](#contributors)
 
 ## Architecture
 
@@ -96,7 +95,7 @@ ROCKETCHAT_URL=http://localhost:3000
 
 Messenger needs a public HTTPS URL for its webhook. For local development use a
 tunnel such as ngrok (see [Facebook Messenger](#facebook-messenger)). Telegram
-polling needs no public URL.
+polling needs no public URL: set `TELEGRAM_POLLING=true`.
 
 ## Run the whole stack with Docker Compose
 
@@ -132,6 +131,8 @@ flowchart TB
      bridge logs in with (`rc-setup` creates it);
    - `ROCKETCHAT_WEBHOOK_SECRET`: any long random string;
    - the Telegram and/or Facebook tokens.
+
+   For Telegram without a public URL, set `TELEGRAM_POLLING=true`.
 
    > With Docker the bridge **always** logs in with the agent username and password.
    > `ROCKETCHAT_AUTH_TOKEN` / `ROCKETCHAT_USER_ID` are ignored there: a token from
@@ -178,7 +179,7 @@ bridge start.
    `https://<PUBLIC_DOMAIN>/webhook/facebook`. Keep the same Verify token.
 
 Only the platform webhooks (Facebook, Telegram, Zalo) and the Rocket.Chat UI are public.
-`/health`, `/documents`, `/metrics` and the Rocket.Chat webhook answer `404` from
+`/health`, `/documents`, `/admin/documents` and the Rocket.Chat webhook answer `404` from
 outside. Check health on the server with `curl http://127.0.0.1:3001/health`.
 MongoDB and NATS publish no ports, and Rocket.Chat and the bridge listen on
 `127.0.0.1` only (change with `RC_BIND_IP` / `BRIDGE_BIND_IP`).
@@ -215,6 +216,9 @@ All settings come from environment variables, usually from `.env`.
 | `ROCKETCHAT_WEBHOOK_SECRET` | No | Enables `POST /webhook/rocketchat`; must match Rocket.Chat |
 | `ROCKETCHAT_WEBHOOK_SILENCE_MS` | No | Webhook silent this long = considered down, default `300000` |
 | `ROCKETCHAT_WEBHOOK_FALLBACK_POLL_MS` | No | Polling interval while the webhook is alive, default `60000` |
+| `ROCKETCHAT_STARTUP_RETRIES` | No | Agent login attempts at startup while Rocket.Chat is not ready yet, default `15`; a wrong password stops at once |
+| `ROCKETCHAT_STARTUP_RETRY_DELAY_MS` | No | Pause between those attempts, default `3000` |
+| `RC_ROOT_URL` | No | Rocket.Chat address for the link in `/admin/documents`; defaults to `ROCKETCHAT_URL` (`http://localhost:3000` when that is the internal Docker name) |
 
 When both `ROCKETCHAT_AUTH_TOKEN` and `ROCKETCHAT_USER_ID` are set (outside Docker),
 the token is used instead of the username and password.
@@ -274,7 +278,7 @@ The Compose service uses the community image `aiogram/telegram-bot-api`. The bri
 reads the server's files through a shared read-only volume (group 101) and opens
 nothing outside `TELEGRAM_LOCAL_FILES_DIR`.
 
-## Facebook Messenger
+### Facebook Messenger settings
 
 | Variable | Required | Description |
 |---|---|---|
@@ -283,11 +287,13 @@ nothing outside `TELEGRAM_LOCAL_FILES_DIR`.
 | `FB_APP_SECRET` | Recommended | App Secret; verifies `X-Hub-Signature-256` |
 | `FB_MAX_MEDIA_BYTES` | No | Attachment size limit, default 25 MB (the Messenger limit) |
 | `FB_HUMAN_AGENT_TAG` | No | `true` retries late replies with the `HUMAN_AGENT` tag (see below) |
-| `FB_PAGE_ID` | No | Not used by the code |
+| `FB_PAGE_ID` | No | Used only by `npm run fb:check` and `npm run demo:check` to confirm the token belongs to this Page |
 
 Tokens and secrets are never written to the log.
 
 ### AI and documents
+
+Cloud RAG setup and test instructions are in [docs/rag.md](docs/rag.md).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -302,18 +308,21 @@ Tokens and secrets are never written to the log.
 | `AI_JSON_MODE` | `true` | Ask for a JSON answer (`response_format`); retried without it if the provider rejects it |
 | `AI_MAX_TOKENS` | `4096` | Longest answer the model may produce; `0` keeps the provider's default |
 | `AI_LIVE_LOOKUP` | `false` | Opt-in public weather/Wikipedia lookup; off by default so support/RAG queries are not intercepted |
-| `AI_HISTORY_MAX_TURNS` | `20` | Short-term in-memory conversation turns (`user`+`assistant`) kept per customer for follow-ups; `0` disables |
+| `AI_HISTORY_MAX_TURNS` | `20` | Short-term conversation turns (`user`+`assistant`) kept per customer for follow-ups, at most `40`; `0` disables |
 | `AI_HISTORY_TTL_MINUTES` | `30` | Idle minutes before short-term AI conversation history expires |
+| `AI_HISTORY_STORE` | empty | Where that history is kept: saved to SQLite when `MAPPING_STORE=sqlite` (so it survives a restart), otherwise in memory. `memory` forces memory, `sqlite` forces SQLite |
+| `AI_HISTORY_DB` | `mapping-history.db` next to `mapping.db` | SQLite file for the AI history; setting it turns SQLite on |
 | `ADMIN_API_KEY` | empty | Bearer key for `/documents` and `/admin/documents`; empty disables document endpoints (`503`) |
 | `REQUEST_BODY_LIMIT` | `2mb` | Body limit for `/documents/upload` only |
 | `DOCUMENT_CHUNK_SIZE` | `1200` | Document chunk size |
 | `DOCUMENT_CHUNK_OVERLAP` | `150` | Overlap between chunks |
-| `DOCUMENT_TOP_K` | `4` | Chunks used to answer a question |
+| `DOCUMENT_TOP_K` | `6` | Chunks used to answer a question |
 | `DOCUMENT_SUMMARY_TOP_K` | `8` | Chunks used for a summary |
 
-The AI only uses `AI_BUSINESS_CONTEXT` and documents uploaded for the same platform
-and user. When that is not enough it hands the conversation to an agent instead of
-guessing. Documents are matched by keywords, not by meaning.
+The AI only uses `AI_BUSINESS_CONTEXT`, documents uploaded for the same platform and
+user and, with Cloud RAG, the shared company documents. When that is not enough it hands the conversation to an agent instead of
+guessing. Without Cloud RAG, documents are matched by keywords, not by meaning;
+with Cloud RAG (`RAG_ENABLED=true`) they are searched by keywords and meaning.
 
 ### Runtime
 
@@ -432,7 +441,9 @@ settings in `.env` without printing any secret.
 
 - With `FB_APP_SECRET` set, every `POST /webhook/facebook` must carry a valid
   `X-Hub-Signature-256` (HMAC-SHA256 of the raw body). Requests without one, or
-  with a wrong one, get `401`. Without the secret the bridge logs a startup warning.
+  with a wrong one, get `401`. Without the secret the bridge logs a startup warning
+  and accepts unsigned requests, so always set it when the webhook is public. With
+  Cloud RAG enabled and no secret, the webhook answers `503`.
 - The bridge answers `200` straight after the signature check, then works from a
   queue. Meta waits only about 20 seconds, so a slow AI or Rocket.Chat never makes
   Meta resend.
@@ -457,8 +468,8 @@ Rocket.Chat can push every agent message to the bridge instead of waiting for po
 
 1. Set `ROCKETCHAT_WEBHOOK_SECRET` in `.env` and restart the bridge. Without it,
    `POST /webhook/rocketchat` answers `503`.
-2. In Rocket.Chat (Administration → Omnichannel → Webhooks, also called CRM
-   Integration) set:
+2. In Rocket.Chat (Omnichannel → Webhooks, or Administration → Settings →
+   Omnichannel → CRM Integration) set:
    - **Webhook URL:** `http://host.docker.internal:<PORT>/webhook/rocketchat` when
      Rocket.Chat runs in Docker and the bridge runs with `npm start`, or
      `http://bridge:3001/webhook/rocketchat` with Docker Compose (`rc-setup` sets it);
@@ -593,9 +604,12 @@ either, so text sent with a file arrives as a separate message right after the f
 - `lastAgentPollAt`, `lastTelegramPollAt`;
 - `rocketChat429`, `customerRateLimited`;
 - `credentialsRejectedAt`, `facebookTokenConfigured` (true or false);
-- `rocketChatWebhook`.
+- `rocketChatWebhook`;
+- `ai` (`handled`, `handoff`, `errors` counters) and `rag` (`enabled`, plus `namespace` and
+  `embedFallbacks` when RAG is on).
 
-Both `/documents` routes need `Authorization: Bearer <ADMIN_API_KEY>`:
+Every `/documents` route needs `Authorization: Bearer <ADMIN_API_KEY>` (the RAG-only routes
+are listed in [docs/rag.md](docs/rag.md)):
 
 ```bash
 curl -X POST "http://localhost:3001/documents/upload" \
@@ -676,7 +690,7 @@ Telegram always goes to the agent; with the AI on, readable documents are indexe
 
 ```bash
 npm test         # node:test
-npm run lint     # ESLint; fails only on errors (current warnings: docs/lint-baseline.md)
+npm run lint     # ESLint; fails only on errors (setup and first baseline: docs/lint-baseline.md)
 npm run test:e2e # needs Docker: the whole Compose stack against mocked platforms
 ```
 
@@ -687,7 +701,13 @@ The tests cover:
 - webhook signatures, the per-customer queue and dedupe;
 - the polling scheduler, the Rocket.Chat webhook, and closed-room recovery;
 - delivery error classification, the 24-hour window and the `HUMAN_AGENT` retry;
-- the Telegram offset.
+- the Telegram offset;
+- AI replies, conversation memory (in memory and SQLite), Cloud RAG retrieval and
+  indexing, the `/admin/documents` page and `npm run demo:check`.
+
+On 18 Dec 2026, in GitHub Actions CI on Node 22 and 24, the suite had 325 tests:
+324 passed, 1 skipped and 0 failed. The skipped one is `test/rag.test.js`, which needs
+`RAG_TEST_DATABASE_URL` (a disposable PostgreSQL database with pgvector).
 
 Many of them run against `scripts/e2e/mock-platforms.js`.
 
@@ -702,12 +722,14 @@ CI/CD (`.github/workflows/ci.yml`):
 | `e2e` | after `test` | builds the image and runs `npm run test:e2e` |
 | `publish` | `main` and `v*` tags, after both pass | pushes the image to `ghcr.io/<owner>/rc-omnichannel-bridge` |
 
-The tests use no repository secrets. Deploying to a server is still manual. Code
-style follows `.editorconfig`: UTF-8, LF, two-space indent.
+The tests use no repository secrets. The planned deployment to a Linux VPS is
+described in [deploy/README-deploy.md](deploy/README-deploy.md). Code style follows
+`.editorconfig`: UTF-8, LF, two-space indent.
 
-A manual checklist against real Telegram, Messenger and Rocket.Chat is in
+A blank manual checklist against real Telegram, Messenger and Rocket.Chat is in
 [scripts/smoke.md](scripts/smoke.md). It covers text, emoji, images, PDF, video,
-voice, MP3, GIF, stickers, large files, restarts and network loss.
+voice, MP3, GIF, stickers, large files, restarts and network loss. The results of the
+real-platform runs are in the project report.
 
 ## Troubleshooting
 
@@ -772,7 +794,7 @@ src/
   server.js                 start(): startup checks, polling loops, graceful shutdown
   runtime.js                Shared singletons: queues, rate limiter, scheduler, rcWebhook
   auth.js                   authorizeAdmin (ADMIN_API_KEY)
-  routes/                   facebook, telegram, zalo, rocketchat, health, documents
+  routes/                   facebook, telegram, zalo, rocketchat, health, documents, adminDocuments
   inbound/                  Customer -> Rocket.Chat
     forwardToRocketChat.js    AI auto-reply, rate limit, send to the room
     rocketchatRoom.js         Create or reuse the visitor and room
@@ -801,19 +823,25 @@ src/
   lib/                      httpClient, logger, debugDump
   media/                    Download, classify and convert media
   constants/                Configuration, messages, errors
-  knowledge/                ai.js, conversationMemory.js, documents.js, liveLookup.js, rag/ (Cloud RAG), prompt.md
+  knowledge/                ai.js, conversationMemory.js, documents.js, liveLookup.js, rag/ (Cloud RAG)
 scripts/
   rc-bootstrap.js           rc-setup: prepares a fresh Rocket.Chat
   rag-migrate.js            npm run rag:migrate (PostgreSQL/pgvector schema migrations)
-  demo-check.js             npm run demo:check (pre-demo read-only health check)
+  demo-check.js             npm run demo:check (read-only health check of a running setup)
   e2e/mock-platforms.js     Mock Graph, Telegram and Zalo APIs with fault injection
   e2e/compose-e2e.js        npm run test:e2e
   fb-check.js               npm run fb:check (checks the Facebook settings in .env without printing secrets)
   restart-bridge.ps1        Restart one local bridge instance (Windows)
-  smoke.md                  Manual test checklist
+  smoke.md                  Manual test checklist (blank template)
 test/                       node:test suites
-docs/                       Test results, lint baseline
+docs/                       Cloud RAG guide, automated test results, lint baseline
 ```
 
-At run time the bridge keeps `mapping.json` or `mapping.db` (plus `mapping.json.tgoffset`) and
+At run time the bridge keeps `mapping.json` or `mapping.db` (plus `mapping.json.tgoffset`, and
+`mapping-history.db` for the AI history when SQLite is on) and
 `data/documents/` in the project root, or in the `bridge_data` volume with Docker.
+
+## Contributors
+
+- **Nguyễn Lê Anh Tuấn** ([@anhtuan74k5](https://github.com/anhtuan74k5)): Telegram and Messenger bridge, delivery reliability, deployment and CI.
+- **Dương Anh Tuấn** ([@tuan3705](https://github.com/tuan3705)): AI auto-reply and document search (RAG).

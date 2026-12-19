@@ -37,16 +37,16 @@ async function listen(t) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-// ---------------- G9 ----------------
+// ---------------- Customer display names ----------------
 
-test('G9: Telegram display name from first/last name, then username', () => {
+test('Telegram display name from first/last name, then username', () => {
   assert.equal(telegramDisplayName({ first_name: 'An', last_name: 'Nguyen' }), 'An Nguyen');
   assert.equal(telegramDisplayName({ username: 'anny' }), '@anny');
   assert.equal(telegramDisplayName(undefined, { title: 'Group' }), 'Group');
   assert.equal(telegramDisplayName({}, {}), '');
 });
 
-test('G9: telegram name is remembered and cached on the mapping entry', async () => {
+test('telegram name is remembered and cached on the mapping entry', async () => {
   rememberTelegramName(9001, { from: { first_name: 'Binh' }, chat: { id: 9001 } });
   assert.equal(await resolveCustomerName('telegram', 9001, 'TG 9001'), 'Binh');
   assert.equal(mapping.findByPlatformUser('telegram', 9001).displayName, 'Binh');
@@ -56,7 +56,7 @@ test('G9: telegram name is remembered and cached on the mapping entry', async ()
   assert.equal(await resolveCustomerName('telegram', 9002, 'TG 9002'), 'TG 9002');
 });
 
-test('G9: Facebook uses the profile lookup once, falls back on failure', async () => {
+test('Facebook uses the profile lookup once, falls back on failure', async () => {
   let calls = 0;
   const ok = async () => { calls += 1; return 'Chi Le'; };
   assert.equal(await resolveCustomerName('facebook', 'psid1', 'FB psid1', { fetchProfileName: ok }), 'Chi Le');
@@ -68,9 +68,9 @@ test('G9: Facebook uses the profile lookup once, falls back on failure', async (
   assert.equal(await resolveCustomerName('facebook', 'psid2', 'FB psid2', { fetchProfileName: ok }), 'Chi Le');
 });
 
-// ---------------- G10 ----------------
+// ---------------- No message text in logs ----------------
 
-test('G10: AI and platform modules never log customer message text', () => {
+test('AI and platform modules never log customer message text', () => {
   const root = path.join(__dirname, '..');
   const ai = fs.readFileSync(path.join(root, 'src', 'knowledge', 'ai.js'), 'utf8');
   assert.doesNotMatch(ai, /Asking AI to handle:/);
@@ -87,9 +87,9 @@ test('G10: AI and platform modules never log customer message text', () => {
   }
 });
 
-// ---------------- G11 ----------------
+// ---------------- Timing and /health ----------------
 
-test('G11: stage timer reports each stage', () => {
+test('stage timer reports each stage', () => {
   let now = 1000;
   const timer = createTimer(() => now);
   now += 30; timer.mark('ai');
@@ -97,7 +97,7 @@ test('G11: stage timer reports each stage', () => {
   assert.equal(timer.summary(), 'ai=30ms rocketchat=120ms total=150ms');
 });
 
-test('G11: /health exposes operational numbers and no secrets', async (t) => {
+test('/health exposes operational numbers and no secrets', async (t) => {
   const base = await listen(t);
   const body = await (await fetch(`${base}/health`)).json();
   for (const key of ['activeRooms', 'facebookQueueDepth', 'lastAgentPollAt', 'rocketChat429', 'customerRateLimited']) {
@@ -107,9 +107,9 @@ test('G11: /health exposes operational numbers and no secrets', async (t) => {
   assert.doesNotMatch(JSON.stringify(body), /token"\s*:\s*"/i);
 });
 
-// ---------------- G12 ----------------
+// ---------------- Body size limits ----------------
 
-test('G12: webhooks reject large bodies, upload keeps the large limit', async (t) => {
+test('webhooks reject large bodies, upload keeps the large limit', async (t) => {
   const base = await listen(t);
   const big = JSON.stringify({ pad: 'x'.repeat(50 * 1024) });
   const headers = { 'content-type': 'application/json' };
@@ -124,9 +124,9 @@ test('G12: webhooks reject large bodies, upload keeps the large limit', async (t
   assert.notEqual(upload.status, 413);
 });
 
-// ---------------- G13 ----------------
+// ---------------- Per-customer rate limit ----------------
 
-test('G13: limiter allows up to the limit, notifies once, recovers after the window', () => {
+test('limiter allows up to the limit, notifies once, recovers after the window', () => {
   let now = 0;
   const limiter = createRateLimiter({ limit: 2, windowMs: 1000, now: () => now });
   assert.equal(limiter.check('a').allowed, true);
@@ -141,7 +141,7 @@ test('G13: limiter allows up to the limit, notifies once, recovers after the win
   limiter.sweep();
 });
 
-test('G13: a flooding customer is skipped after the limit and told once', async (t) => {
+test('a flooding customer is skipped after the limit and told once', async (t) => {
   const sent = [];
   const replies = [];
   const orig = {
@@ -166,9 +166,9 @@ test('G13: a flooding customer is skipped after the limit and told once', async 
   assert.equal(sent.length, 4);
 });
 
-// ---------------- G18 ----------------
+// ---------------- Telegram webhook guard ----------------
 
-test('G18: Telegram webhook is off while polling, otherwise needs the secret', () => {
+test('Telegram webhook is off while polling, otherwise needs the secret', () => {
   assert.equal(telegramWebhookRejection({ pollingEnabled: true, secret: 's', header: 's' }), 404);
   assert.equal(telegramWebhookRejection({ pollingEnabled: false, secret: 's', header: 'x' }), 401);
   assert.equal(telegramWebhookRejection({ pollingEnabled: false, secret: 's', header: undefined }), 401);
@@ -176,7 +176,7 @@ test('G18: Telegram webhook is off while polling, otherwise needs the secret', (
   assert.equal(telegramWebhookRejection({ pollingEnabled: false, secret: '', header: '' }), null);
 });
 
-test('G18: the route answers 404 when polling is enabled', async (t) => {
+test('the route answers 404 when polling is enabled', async (t) => {
   const base = await listen(t);
   const res = await fetch(`${base}/webhook/telegram`, {
     method: 'POST',

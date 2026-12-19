@@ -127,7 +127,7 @@ EOF
 sed -i "s|@APP_DIR@|$APP_DIR|" "$BACKUP_BIN"
 chmod 755 "$BACKUP_BIN"
 
-# 20:00 UTC = 03:00 in Vietnam (Azure images run on UTC).
+# 20:00 UTC = 03:00 in Vietnam (assumes the server clock is UTC, the default on most cloud images).
 cat > /etc/cron.d/rc-bridge-backup <<EOF
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 20 * * * root $BACKUP_BIN >> /var/log/rc-bridge-backup.log 2>&1

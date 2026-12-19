@@ -1,41 +1,56 @@
 # Lint baseline
 
-Ghi nhận khi thêm ESLint (flat config, `eslint.config.js`). Chưa sửa mã ứng dụng để tránh xung đột với việc tái cấu trúc đang diễn ra.
+How linting is set up in this repository, the baseline recorded when ESLint was
+added, and the latest result.
 
-Kết quả `npm run lint`: **0 error, 9 warning**.
+## Current result
 
-## Theo quy tắc
+On 18 Dec 2026, in GitHub Actions CI on Node 22 and 24, `npm run lint` reported
+**0 errors and 0 warnings**. For later results, see the `npm run lint` step of the
+latest run on the
+[Actions page](https://github.com/anhtuan74k5/rc-omnichannel-bridge/actions)
+(workflow `.github/workflows/ci.yml`).
 
-| Quy tắc | Mức | Số lượng |
+## Setup
+
+- `npm run lint` runs ESLint 10 with the flat config in `eslint.config.js`, on the
+  tracked code only: `index.js`, `eslint.config.js`, `deploy/`, `scripts/`, `src/`
+  and `test/`.
+- Rules: the ESLint `recommended` set, plus `no-unused-vars`, `eqeqeq`, `no-var`,
+  `prefer-const` and `no-useless-assignment` at `warn`.
+- `no-unused-vars` ignores names that start with `_` (arguments, variables and
+  caught errors), so an intentionally unused value is written as `_name`.
+- `no-useless-assignment` is `error` in ESLint 10's recommended set. It was lowered
+  to `warn` so the hits found in the baseline did not fail CI; they are now fixed.
+- CI runs `npm run lint` before `npm test` on Node 22 and 24. Lint fails the build
+  only on errors; warnings are reported but do not fail it.
+
+## Baseline (24 Nov 2026)
+
+The first run of `npm run lint` reported **0 errors and 9 warnings**:
+
+| Rule | Level | Count |
 | --- | --- | --- |
 | `no-unused-vars` | warn | 6 |
 | `no-useless-assignment` | warn | 3 |
 | `eqeqeq`, `no-var`, `prefer-const` | warn | 0 |
 
-`no-useless-assignment` thuộc bộ recommended của ESLint 10 (mặc định `error`); đã hạ xuống `warn` để CI không đỏ.
+The warnings were six unused variables (two `catch` errors, one constant and three
+in tests) and three values
+assigned and then overwritten before use (in the Facebook file download and the
+Rocket.Chat client). None of them pointed to a bug. The code has since been moved
+into `src/` and changed, so the per-file list from that run no longer applies and
+is not kept here.
 
-## Theo file
+## Next steps
 
-| File | Dòng | Quy tắc | Ghi chú |
-| --- | --- | --- | --- |
-| `ai.js` | 236 | no-unused-vars | `err` trong catch không dùng |
-| `index.js` | 26 | no-unused-vars | `DEFAULTS` gán nhưng không dùng |
-| `media/facebookFiles.js` | 57 | no-useless-assignment | giá trị `name` gán không được dùng |
-| `rocketchat.js` | 70, 313 | no-useless-assignment | giá trị `body` gán không được dùng |
-| `textFormat.js` | 129 | no-unused-vars | `err` trong catch không dùng |
-| `test/auto-delivery-recovery.test.js` | 23 | no-unused-vars | `telegram` |
-| `test/auto-webhook-security.test.js` | 49 | no-unused-vars | `delay` |
-| `test/media.test.js` | 27 | no-unused-vars | `ok` |
+The baseline warnings have all been fixed. A next step is to keep it that way by
+running `eslint --max-warnings 0` in CI, or by raising the rules to `error`.
+CI does not do this yet.
 
-## Nghi vấn bug (cần người xem)
+## Decisions
 
-Không có lỗi rõ ràng. Ba cảnh báo `no-useless-assignment` (`media/facebookFiles.js:57`, `rocketchat.js:70`, `rocketchat.js:313`) có thể là biến gán rồi bị ghi đè trước khi dùng; nên xem lại logic sau khi refactor xong. Các dòng trên theo mã trước khi di chuyển file vào `src/`.
-
-## Cách xử lý sau này
-
-Sửa các cảnh báo sau khi refactor ổn định, rồi nâng quy tắc lên `error` hoặc dùng `eslint --max-warnings 0`.
-
-## Quyết định
-
-- Không bật Prettier: sẽ định dạng lại hàng loạt file; chỉ dùng `.editorconfig`.
-- `.editorconfig` đặt `end_of_line = lf` (index git lưu LF; working tree Windows có thể là CRLF do autocrlf).
+- No Prettier: it would reformat many files at once. `.editorconfig` sets the
+  basic style instead.
+- `.editorconfig` sets `end_of_line = lf` (`crlf` for `.ps1` scripts). Git stores LF in the index; a Windows
+  working tree may show CRLF because of `core.autocrlf`.
